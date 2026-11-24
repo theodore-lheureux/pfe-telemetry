@@ -122,6 +122,15 @@ metadata is cached. Traces remain disabled because they can retain credentials.
 The ordinary configuration includes OTP races, manual passkey serialization,
 session changes and English/French behavior. It excludes only the full pipeline.
 
+With an ignored `infra/local/.env`, global setup fills every browser setting that
+is not already set from the shared local stack: the PostgreSQL URL, ClickHouse
+credentials and the `contract_fixture` discovered from Cargo's output. For the
+Activity test it allocates a run-owned topic pair under `recount.test.activity.`,
+a free Live gateway port and the stack's gateway secret. The test creates both
+topics, grants the `live` user the same reads `init-acls.sh` grants on the shared
+topics, and removes the topics and grants afterwards; global teardown repeats the
+cleanup for a run that stopped early. Explicit settings, as in CI, take precedence.
+
 Run the isolated mutation-lifecycle regressions with the real React, Query and
 Router hooks and controlled responses:
 

@@ -6,10 +6,14 @@ import { Readable } from "node:stream";
 import { finished } from "node:stream/promises";
 import { ClickHouseLogLevel, createClient } from "@clickhouse/client";
 import { m } from "@recount/i18n/messages";
-import { Kafka, logLevel } from "kafkajs";
 import protobuf from "protobufjs/light.js";
 import { createOrganization } from "../../src/organizations/organizations.server";
 import { createProject } from "../../src/organizations/projects.server";
+import {
+	activityKafka,
+	grantActivityTopics,
+	revokeActivityTopics,
+} from "./activity-kafka";
 import { data, expect, test } from "./fixtures";
 import { clearTelemetry } from "./telemetry-seed";
 
@@ -71,11 +75,7 @@ test("Activity has compact real point rows, expandable JSON, Explorer filters, l
 		requestType = root.lookupType(
 			"opentelemetry.proto.collector.metrics.v1.ExportMetricsServiceRequest",
 		);
-	const kafka = new Kafka({
-		clientId: "recount-activity-browser-test",
-		brokers: [process.env.RECOUNT_ACTIVITY_KAFKA_BROKERS ?? ""],
-		logLevel: logLevel.NOTHING,
-	});
+	const kafka = activityKafka();
 	const admin = kafka.admin(),
 		producer = kafka.producer();
 	const clickhouse = createClient({
@@ -137,6 +137,7 @@ test("Activity has compact real point rows, expandable JSON, Explorer filters, l
 			waitForLeaders: true,
 		});
 		if (!topicCreated) throw new Error("Activity test topic was not fresh");
+		await grantActivityTopics(admin);
 		gateway = spawn(
 			"bun",
 			["--no-env-file", "apps/web/scripts/live-gateway.ts"],
@@ -764,7 +765,7 @@ test("Activity has compact real point rows, expandable JSON, Explorer filters, l
 			await once(gateway, "exit");
 		}
 		await producer.disconnect();
-		if (topicCreated) await admin.deleteTopics({ topics: [topic, liveTopic] });
+		if (topicCreated) await revokeActivityTopics(admin);
 		await admin.disconnect();
 		if (inserted) await clearTelemetry(clickhouse, project.id);
 		await clickhouse.close();
