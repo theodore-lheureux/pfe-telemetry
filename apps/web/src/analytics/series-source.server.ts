@@ -13,13 +13,19 @@ LEFT JOIN (
 ) AS e USING (stream_id))`;
 }
 
-/** Project-scoped series first, then indexed points with the small set on the right. */
+/**
+ * Project-scoped series first, then indexed points with the small set on the right.
+ * Without `final`, a retried sample can appear more than once: only readers whose
+ * result a repeated, identical sample cannot change (first, last, minimum, maximum,
+ * presence) may skip the deduplicating read.
+ */
 export function seriesPointSource(
 	seriesWhere: string,
 	pointWhere: string,
 	dimensions = "s.* EXCEPT (project_id, series_id, metric_name, host_id), nullIf(s.host_id,'') AS host_id",
 	pointMetric = "",
 	seriesExpressions: string[] = [],
+	final = true,
 ) {
 	return `WITH selected_series AS (
   SELECT *${seriesExpressions.length ? `, ${seriesExpressions.join(", ")}` : ""} FROM metric_series FINAL
@@ -28,7 +34,7 @@ export function seriesPointSource(
 SELECT p.*${dimensions ? `, ${dimensions}` : ""}
 FROM (
   SELECT * REPLACE (if(value_kind=1,int_value,NULL) AS int_value,
-    if(value_kind=2,double_value,NULL) AS double_value) FROM metric_points FINAL
+    if(value_kind=2,double_value,NULL) AS double_value) FROM metric_points${final ? " FINAL" : ""}
   WHERE project_id = {project:String} AND series_id IN (SELECT series_id FROM selected_series)
     ${pointWhere}
     ${pointMetric ? `AND metric_name IN (SELECT metric_name FROM selected_series) ${pointMetric}` : ""}

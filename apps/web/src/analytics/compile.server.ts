@@ -263,16 +263,26 @@ function perSeries(
 		return `per_series AS (
   SELECT ${keys}, sum(v)${scale} AS value FROM base WHERE v IS NOT NULL GROUP BY ${keys}
 )`;
-	// Cumulative counters: positive differences within one continuity segment. The first
-	// point of a segment has no predecessor, so it contributes nothing.
-	return `diffs AS (
-  SELECT ${keys}, v - lagInFrame(v) OVER w AS d, row_number() OVER w AS n
-  FROM base WHERE v IS NOT NULL
-  WINDOW w AS (PARTITION BY stream${groups ? `, ${groups}` : ""} ORDER BY t, storage_series
-    ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW)
+	// Cumulative counters increase within one continuity segment (a stream). Each stream's
+	// bucket keeps only its first and last value; its increase is their difference plus
+	// the step from the stream's previous bucket. The first point of a stream has no
+	// predecessor, so it contributes nothing, and a bucket holding only that point has no
+	// value. Retried samples repeat a value, so the points need no deduplicating read, and
+	// plain timestamps order a stream's points: tuple keys made this several times slower.
+	const segment = `stream${groups ? `, ${groups}` : ""}`;
+	return `ends AS (
+  SELECT ${segment}, any(series) AS series, bucket,
+    argMin(v, t) AS first_v, argMax(v, t) AS last_v, min(t) != max(t) AS several
+  FROM base WHERE v IS NOT NULL GROUP BY ${segment}, bucket
+),
+steps AS (
+  SELECT ${keys}, row_number() OVER w > 1 AS continued, greatest(last_v - first_v, 0)
+    + if(continued, greatest(first_v - lagInFrame(last_v) OVER w, 0), 0) AS d, several
+  FROM ends
+  WINDOW w AS (PARTITION BY ${segment} ORDER BY bucket ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW)
 ),
 per_series AS (
-  SELECT ${keys}, sum(greatest(d, 0))${scale} AS value FROM diffs WHERE n > 1 GROUP BY ${keys}
+  SELECT ${keys}, sum(d)${scale} AS value FROM steps WHERE continued OR several GROUP BY ${keys}
 )`;
 }
 
@@ -366,6 +376,7 @@ function measureSelect(
 		].join(", "),
 		`AND metric_name = ${metric}`,
 		staticGroups,
+		scope.behavior !== "counter",
 	);
 	const points = usesEvidence
 		? `SELECT * FROM ${streamEvidenceSource(pointSource)}`
