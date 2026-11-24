@@ -197,6 +197,8 @@ function TimestampPopover({
 						className,
 					)}
 					aria-label={m.time_conversion_for({ value: visible })}
+					// The label repeats the relative text, which can differ by a tick too.
+					suppressHydrationWarning
 					onPointerDown={() => {
 						reason.current = "explicit";
 					}}
