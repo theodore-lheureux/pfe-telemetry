@@ -26,7 +26,8 @@ tofu -chdir=infra/cd-identities/aws apply bootstrap.tfplan
 
 With collectors disabled, the plan should add only the ingestion user and its
 inline policy. Collectors additionally need their runtime role/profile and
-dedicated CD policy described below. No OIDC provider is needed. Stop if IAM user/key creation is
+dedicated CD policy described below. Infrastructure plan and apply do not need
+an OIDC provider. Stop if IAM user/key creation is
 denied; do not replace it with an administrator credential or weaken an SCP.
 
 Create the access key separately with AWS CLI so the secret never enters
@@ -34,7 +35,7 @@ OpenTofu state. Capture it directly into a mode-0600 file under ignored local
 state, then supply it via stdin to `gh secret set`, never arguments or logs.
 Use `AWS_STATE_ACCESS_KEY_ID` and `AWS_STATE_SECRET_ACCESS_KEY` in the protected
 `ingestion-plan` and `ingestion-infrastructure` environments only. Do not give
-the release or application-deployment jobs AWS credentials.
+the release job the ingestion state credentials.
 
 ## OCI identity
 
@@ -110,6 +111,22 @@ shared `PLAN_ENCRYPTION_KEY`. Those credentials can access only
 `aws/collectors/terraform.tfstate` and its lock, never the ingestion or bootstrap
 states. See [collectors](../aws-collectors/README.md) for the endpoint/release gates.
 
+Before enabling release rollouts, reuse or register the AWS IAM OIDC provider
+`https://token.actions.githubusercontent.com` with audience `sts.amazonaws.com`.
+Set `collectors_release_repository` to the GitHub `owner/repository` in the
+private AWS bootstrap variables and apply the reviewed change. The resulting
+`recount-collector-release` role trusts only the repository's `ingestion-deploy`
+environment. Keep its required reviewers, prevent self-review and restrict it
+to `main`. Set the existing `AWS_ACCOUNT_ID` secret in that environment; do not
+copy the infrastructure keys into it.
+
+The release role permits `ec2:DescribeInstances` and `ssm:GetCommandInvocation`
+in Ohio, `ssm:SendCommand` with `AWS-RunShellScript` only on Ohio instances tagged
+`project=recount` and `component=collectors`, and `s3:PutObject`, `s3:GetObject`,
+and `s3:DeleteObject` only under `release-collectors/` in the existing transfer
+bucket. Run Command executes as root on those instances. No state access or IAM
+operations are granted to the role or needed by the release job.
+
 ## GitHub protection and rotation
 
 Plan environments admit same-repository PR merge refs without review; fork PRs
@@ -131,8 +148,8 @@ Oracle plan/apply additionally references the existing repository-level
 new environment token or alter the landing workflow; only `app.recount.cloud`
 and `ingest.recount.cloud` are managed by this infrastructure root. Zone:Read and
 DNS:Edit on `recount.cloud` are required; stop and report permission failures.
-Only the OCI identity is also needed in `ingestion-deploy`. Do not upload owner
-sessions, bootstrap credentials, private keys or raw plans as artifacts.
+Do not upload owner sessions, bootstrap credentials, private keys or raw plans
+as artifacts.
 
 The CD workflow encrypts saved plans with GPG AES256 and integrity protection.
 Only the ciphertext is retained for one day. Apply downloads the same run's

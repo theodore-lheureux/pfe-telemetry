@@ -25,6 +25,7 @@ use crate::{
 
 type SharedSpool = Arc<tokio::sync::Mutex<Spool>>;
 const PENDING_SCANS: usize = 64;
+const ACCEPTANCE_LOG_INTERVAL: Duration = Duration::from_secs(30);
 
 pub async fn run(config: Config) -> Result<()> {
     let participants = crate::participants::Setup::load(&config)?;
@@ -347,6 +348,7 @@ async fn export(
     mut stopped: watch::Receiver<bool>,
     mut authorization: Option<Authorization>,
 ) -> Result<()> {
+    let mut next_acceptance_log = Instant::now();
     loop {
         if *stopped.borrow() {
             return Ok(());
@@ -428,6 +430,10 @@ async fn export(
             }
         };
         spool.lock().await.finish(&batch, discarded, &loss).await?;
+        if discarded.is_none() && batch.points > 0 && Instant::now() >= next_acceptance_log {
+            tracing::info!("Accepted collector batch created_ns={}", batch.created_ns);
+            next_acceptance_log = Instant::now() + ACCEPTANCE_LOG_INTERVAL;
+        }
     }
 }
 

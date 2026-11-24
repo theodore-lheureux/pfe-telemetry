@@ -18,7 +18,8 @@ variables {
 run "collectors_are_region_tag_and_state_scoped" {
   command = plan
   variables {
-    collectors_vpc_id = "vpc-synthetic"
+    collectors_vpc_id             = "vpc-synthetic"
+    collectors_release_repository = "example/recount"
   }
   assert {
     condition     = jsondecode(aws_iam_role_policy.enrollment[0].policy).Statement[1].Effect == "Deny" && jsondecode(aws_iam_role_policy.enrollment[0].policy).Statement[1].NotResource == "arn:aws:ssm:us-east-2:123456789012:parameter/recount/collectors/enrollment"
@@ -31,6 +32,25 @@ run "collectors_are_region_tag_and_state_scoped" {
   assert {
     condition     = length(aws_iam_user_policy.collector_transfer[0].policy) <= 2048 && jsondecode(aws_iam_user_policy.collector_transfer[0].policy).Statement[0].Resource == "arn:aws:s3:::recount-collector-transfer-123456789012"
     error_message = "CD may manage only the exact transfer bucket and its inline policy must fit IAM limits."
+  }
+  assert {
+    condition = (
+      jsondecode(aws_iam_role.collector_release[0].assume_role_policy).Statement[0].Condition.StringEquals == {
+        "token.actions.githubusercontent.com:aud" = "sts.amazonaws.com"
+        "token.actions.githubusercontent.com:sub" = "repo:example/recount:environment:ingestion-deploy"
+      } &&
+      length(jsondecode(aws_iam_role_policy.collector_release[0].policy).Statement) == 5 &&
+      jsondecode(aws_iam_role_policy.collector_release[0].policy).Statement[1].Resource == "arn:aws:ssm:us-east-2::document/AWS-RunShellScript" &&
+      jsondecode(aws_iam_role_policy.collector_release[0].policy).Statement[2].Resource == "arn:aws:ec2:us-east-2:123456789012:instance/*" &&
+      jsondecode(aws_iam_role_policy.collector_release[0].policy).Statement[2].Condition.StringEquals == {
+        "aws:RequestedRegion"       = "us-east-2"
+        "ssm:resourceTag/project"   = "recount"
+        "ssm:resourceTag/component" = "collectors"
+      } &&
+      jsondecode(aws_iam_role_policy.collector_release[0].policy).Statement[3].Action == ["ssm:GetCommandInvocation"] &&
+      jsondecode(aws_iam_role_policy.collector_release[0].policy).Statement[4].Resource == "arn:aws:s3:::recount-collector-transfer-123456789012/release-collectors/*"
+    )
+    error_message = "Release commands must target only the managed fleet and transfer only release artifacts."
   }
   assert {
     condition     = aws_iam_user.collectors_cd[0].name == "recount-collectors-cd"

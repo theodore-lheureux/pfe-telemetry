@@ -93,8 +93,8 @@ approval. Do not apply or import as part of inspection.
 
 Apply and deployment environments restrict execution to `main` and require the
 owner's review. Plan runs do not require review. Deploys do not wait for the test
-workflows. Publishing a prerelease, which collectors and demo VMs install from,
-runs beside the deploy without approval and never blocks it.
+workflows. Publishing a prerelease for operator installs and demo VMs runs beside
+the deploy without approval and never blocks it.
 
 Release IDs are `COMMIT-RUN-ATTEMPT`. Rust, the web bundle and schema exporter
 compile on `ubuntu-24.04` and `ubuntu-24.04-arm` respectively, using locked
@@ -107,8 +107,9 @@ Both architectures must finish before publication.
 Native builds attest final runtime and collector archives with GitHub artifact
 attestations. Deployment verifies the repository, expected workflow, `main`,
 release commit and hosted-runner identity before computing the archive digest.
-The VM-side download verifies that digest. GitHub attestation OIDC does not require an
-AWS IAM OIDC provider.
+Both Oracle and the managed AWS collectors verify their archive digest before
+installation. The collector rollout separately uses GitHub OIDC to assume the
+[AWS release role](../cd-identities/README.md#collectors-identity).
 
 Bundles include tagged ingestion/normalizer/web images, the schema image and
 explicit runtime configuration files. They exclude private environment files,
@@ -122,10 +123,10 @@ above 2 GiB, keeping the release staging allowance bounded.
 
 Set the deploy environment after approval:
 
-| Environment                  | Values                                             |
-| ---------------------------- | -------------------------------------------------- |
-| `ingestion-deploy`, secrets  | `DEPLOY_SSH_PRIVATE_KEY`, `DEPLOY_SSH_KNOWN_HOSTS` |
-| `ingestion-deploy`, variable | `OCI_INGESTION_ARCH=arm64`                         |
+| Environment                  | Values                                                               |
+| ---------------------------- | -------------------------------------------------------------------- |
+| `ingestion-deploy`, secrets  | `DEPLOY_SSH_PRIVATE_KEY`, `DEPLOY_SSH_KNOWN_HOSTS`, `AWS_ACCOUNT_ID` |
+| `ingestion-deploy`, variable | `OCI_INGESTION_ARCH=arm64`                                           |
 
 Infrastructure changes run through `infra-oracle.yml`. Plan runs for
 same-repository PRs and relevant `main` changes; fork PRs get offline checks only.
@@ -295,13 +296,39 @@ Runtime passwords stay in separately mounted files. The host credential director
 
 Each push to `main` runs `Release · build and deploy`, whose deploy job waits for
 approval in the `ingestion-deploy` environment. The runner verifies the build
-attestation of that run's archive against this repository's release workflow on
-`main`, computes its SHA-256, then runs `ansible/deploy.yml` over SSH as
-`recount-deploy`. The playbook checks that the release matches the VM's
-architecture, uploads the archive and checks its digest, checks its embedded
-release identity and runs the archive's `activate.sh`. Activation removes older
-release directories and application images from the host. To roll back, re-run the
-deploy job of an earlier run while its artifacts are retained (7 days).
+attestations of that run's Oracle and ARM64 collector archives. It transfers
+the collector archive through the private collector transfer bucket and uses
+SSM `AWS-RunShellScript`, not an interactive session, to upgrade the two
+managed collectors one at a time. Each must run the exact new binary, report
+its version and receive a successful OTLP response for a nonempty batch created
+after its restart. An acknowledgment for older queued data does not count.
+
+**Keep every intermediate pairing compatible.** The default is collector-first,
+which is required when tightening ingestion validation. Before approving, verify
+that the candidate collectors export to both the running and candidate servers.
+If only the candidate server accepts the new exports (for example, a new metric
+that the running server does not recognize), dispatch the workflow with
+`server_first` only after verifying that the candidate server accepts exports
+from the installed collectors. That run checks both installed services, activates
+Oracle, then upgrades the collectors one at a time and verifies each against it.
+If neither order works, split the change or schedule coordinated maintenance.
+
+In the default order, `ansible/deploy.yml` activates Oracle over SSH as
+`recount-deploy` only after both collectors pass. The playbook checks the
+archive architecture, digest and release identity, then runs `activate.sh`.
+The job requires a fresh accepted export from each collector after Oracle
+activation in either order. An acceptance check proves ingestion acknowledged
+the export, not that ClickHouse serves the data.
+
+An upgrade or verification failure fails the job without an automatic rollback.
+Before Oracle activation it leaves Oracle unchanged; after activation it leaves
+the new server in place. Already upgraded collectors keep the new binary.
+Use the failed step and SSM command ID, when reported, to identify what changed; repair the
+failure and start a new release run on `main`. Do not reset collector queues
+or identities. Before rolling back, check compatibility in the rollback order
+too; do not rerun an older server-only deploy and assume it restores the fleet.
+Activation removes older release directories and application images from the
+Oracle host; run artifacts are retained for seven days.
 
 Releases ship only the web, ingestion API and normalizer images, compressed
 with zstd. Bootstrap builds the ClickHouse image on the host from the pinned

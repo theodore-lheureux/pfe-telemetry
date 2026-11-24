@@ -33,6 +33,11 @@ on:
       - "!apps/web/tests/**"
       - "!**/*.md"
   workflow_dispatch:
+    inputs:
+      server_first:
+        description: Activate Oracle first only if it accepts the installed collectors (never for stricter validation)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -109,6 +114,13 @@ jobs:
           path: |
             .state/recount-stack-${{ matrix.arch }}.tar
             .state/recount-stack-${{ matrix.arch }}.tar.sha256
+          compression-level: 0
+          retention-days: 7
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: collector-${{ matrix.arch }}
+          path: |
             .state/recount-collector-${{ matrix.arch }}.tar.gz
             .state/recount-collector-${{ matrix.arch }}.tar.gz.sha256
           compression-level: 0
@@ -119,7 +131,7 @@ jobs:
     needs: build
     environment: ingestion-deploy
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 60
     # One deploy at a time; a newer push's deploy replaces one still awaiting approval.
     concurrency:
       group: ingestion-deploy
@@ -127,6 +139,7 @@ jobs:
     permissions:
       contents: read
       attestations: read
+      id-token: write
     env:
       RELEASE: ${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
       ARCH: ${{ vars.OCI_INGESTION_ARCH }}
@@ -142,16 +155,22 @@ jobs:
         with:
           name: stack-${{ vars.OCI_INGESTION_ARCH }}
           path: assets
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: collector-arm64
+          path: collector-assets
       - name: Verify native build provenance before authorizing root execution
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
           [[ $ARCH =~ ^(arm64|amd64)$ ]]
-          gh attestation verify "assets/recount-stack-$ARCH.tar" --repo "$GH_REPO" \
-            --signer-workflow "$GH_REPO/.github/workflows/release.yml" \
-            --source-ref refs/heads/main --source-digest "$GITHUB_SHA" \
-            --deny-self-hosted-runners
+          for archive in "assets/recount-stack-$ARCH.tar" collector-assets/recount-collector-arm64.tar.gz; do
+            gh attestation verify "$archive" --repo "$GH_REPO" \
+              --signer-workflow "$GH_REPO/.github/workflows/release.yml" \
+              --source-ref refs/heads/main --source-digest "$GITHUB_SHA" \
+              --deny-self-hosted-runners
+          done
       - name: Install the pinned deployment key and host key
         env:
           DEPLOY_SSH_PRIVATE_KEY: ${{ secrets.DEPLOY_SSH_PRIVATE_KEY }}
@@ -161,6 +180,31 @@ jobs:
           printf '%s\n' "$DEPLOY_SSH_PRIVATE_KEY" > "$HOME/.ssh/deploy"
           printf '%s\n' "$DEPLOY_SSH_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
           chmod 600 "$HOME/.ssh/deploy" "$HOME/.ssh/known_hosts"
+      - name: Assume the collector rollout role
+        id: collector-role
+        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        with:
+          aws-region: us-east-2
+          role-to-assume: arn:aws:iam::${{ secrets.AWS_ACCOUNT_ID }}:role/recount-collector-release
+          role-session-name: release-${{ github.run_id }}-${{ github.run_attempt }}
+          allowed-account-ids: ${{ secrets.AWS_ACCOUNT_ID }}
+          mask-aws-account-id: true
+          output-env-credentials: false
+          output-credentials: true
+      - name: Upgrade collectors and verify exports against the current Oracle server
+        if: ${{ !inputs.server_first }}
+        env: &collector_aws
+          AWS_ACCESS_KEY_ID: ${{ steps.collector-role.outputs.aws-access-key-id }}
+          AWS_SECRET_ACCESS_KEY: ${{ steps.collector-role.outputs.aws-secret-access-key }}
+          AWS_SESSION_TOKEN: ${{ steps.collector-role.outputs.aws-session-token }}
+          AWS_ACCOUNT_ID: ${{ secrets.AWS_ACCOUNT_ID }}
+        run: |
+          python3 infra/oracle-stack/deploy/rollout-collectors.py upgrade \
+            collector-assets/recount-collector-arm64.tar.gz
+      - name: Check the existing fleet before a server-first rollout
+        if: inputs.server_first
+        env: *collector_aws
+        run: python3 infra/oracle-stack/deploy/rollout-collectors.py check
       - name: Activate the release with Ansible
         env:
           ANSIBLE_CONFIG: infra/oracle-stack/ansible/ansible.cfg
@@ -179,11 +223,23 @@ jobs:
             --user recount-deploy --private-key "$HOME/.ssh/deploy" \
             --extra-vars "recount_release=$RELEASE recount_arch=$ARCH recount_release_sha256=$digest recount_release_archive=$archive" \
             --extra-vars "$(jq -n '{recount_posthog_project_token: env.POSTHOG_PROJECT_TOKEN, recount_posthog_host: env.POSTHOG_HOST, recount_landing_origin: env.LANDING_ORIGIN}')"
+      - name: Upgrade collectors and verify exports against the activated Oracle server
+        if: inputs.server_first
+        env: *collector_aws
+        run: |
+          python3 infra/oracle-stack/deploy/rollout-collectors.py upgrade \
+            collector-assets/recount-collector-arm64.tar.gz
+      - name: Verify both collectors export to the activated Oracle server
+        if: ${{ !inputs.server_first }}
+        env: *collector_aws
+        run: |
+          python3 infra/oracle-stack/deploy/rollout-collectors.py verify \
+            collector-assets/recount-collector-arm64.tar.gz
       - name: Remove this runner's deployment key
         if: always()
         run: rm -f "$HOME/.ssh/deploy"
 
-  # Collectors and demo VMs install from published releases; production does not.
+  # Operator installs and demo VMs use published releases; this deploy uses run artifacts.
   publish:
     needs: build
     runs-on: ubuntu-24.04
@@ -194,6 +250,11 @@ jobs:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           pattern: stack-*
+          merge-multiple: true
+          path: assets
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: collector-*
           merge-multiple: true
           path: assets
       - name: Publish only this run's build outputs

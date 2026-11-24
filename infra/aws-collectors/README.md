@@ -152,7 +152,7 @@ on `main` with approval in `collectors-infrastructure`, using the same run's
 encrypted plan. Runs share a concurrency group and native S3 locks. Fork PRs get
 offline checks only. Bootstrap never runs in CD.
 
-Only `collectors-plan` and `collectors-infrastructure` receive the environment
+`collectors-plan` and `collectors-infrastructure` receive the environment
 secrets `AWS_COLLECTORS_ACCESS_KEY_ID`, `AWS_COLLECTORS_SECRET_ACCESS_KEY`,
 `PLAN_ENCRYPTION_KEY`, `AWS_ACCOUNT_ID`, `AWS_STATE_BUCKET` and
 `COLLECTORS_TFVARS_JSON`. Use `terraform.tfvars.example` for the latter,
@@ -164,9 +164,14 @@ Until `COLLECTORS_TFVARS_JSON` is configured, the plan finishes with a skip
 notice: it does not initialize OpenTofu, upload an artifact or enable apply.
 Public logs retain the full plan with identifiers and runtime emails redacted.
 
-The native release workflow publishes collector archives and attestations.
-Verify the collector attestation against this repository, release workflow,
-`main` and release commit before approving its checksum in CD variables.
+Use the Ansible playbook for initial installation and host configuration.
+Routine binary upgrades are part of the [Oracle release](../oracle-stack/README.md#activate-and-verify).
+The protected `ingestion-deploy` environment uses a separate AWS OIDC role for
+non-interactive SSM Run Command. It stages the attested archive under
+`release-collectors/` in the existing transfer bucket and uses a short-lived
+presigned URL. No additional permission is needed on the instance role. For
+manual installs, verify the published collector attestation before selecting
+its checksum.
 
 ## Cost estimate
 

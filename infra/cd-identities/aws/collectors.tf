@@ -9,6 +9,16 @@ variable "collectors_enrollment_parameter_name" {
   default = "/recount/collectors/enrollment"
 }
 
+variable "collectors_release_repository" {
+  description = "GitHub owner/repository allowed to assume the collectors release role via the existing GitHub OIDC provider."
+  type        = string
+  default     = null
+  validation {
+    condition     = var.collectors_release_repository == null || can(regex("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$", var.collectors_release_repository))
+    error_message = "Set the GitHub repository as owner/repository."
+  }
+}
+
 locals {
   collector_tags   = { project = "recount", component = "collectors" }
   collector_ec2    = "arn:aws:ec2:us-east-2:${var.expected_account_id}"
@@ -233,4 +243,58 @@ resource "aws_iam_user_policy_attachment" "collectors_cd" {
   count      = var.collectors_vpc_id == null ? 0 : 1
   user       = aws_iam_user.collectors_cd[0].name
   policy_arn = aws_iam_policy.collectors_cd[0].arn
+}
+
+resource "aws_iam_role" "collector_release" {
+  count = var.collectors_release_repository == null ? 0 : 1
+  name  = "recount-collector-release"
+  tags  = local.collector_tags
+  assume_role_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect    = "Allow", Action = "sts:AssumeRoleWithWebIdentity"
+      Principal = { Federated = "arn:aws:iam::${var.expected_account_id}:oidc-provider/token.actions.githubusercontent.com" }
+      Condition = { StringEquals = {
+        "token.actions.githubusercontent.com:aud" = "sts.amazonaws.com"
+        "token.actions.githubusercontent.com:sub" = "repo:${var.collectors_release_repository}:environment:ingestion-deploy"
+      } }
+    }]
+  })
+}
+
+resource "aws_iam_role_policy" "collector_release" {
+  count = length(aws_iam_role.collector_release)
+  name  = "collector-release-rollout"
+  role  = aws_iam_role.collector_release[0].name
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Effect    = "Allow", Action = ["ec2:DescribeInstances"], Resource = "*"
+        Condition = local.collector_region
+      },
+      {
+        Effect    = "Allow", Action = ["ssm:SendCommand"]
+        Resource  = "arn:aws:ssm:us-east-2::document/AWS-RunShellScript"
+        Condition = local.collector_region
+      },
+      {
+        Effect   = "Allow", Action = ["ssm:SendCommand"]
+        Resource = "${local.collector_ec2}:instance/*"
+        Condition = { StringEquals = {
+          "aws:RequestedRegion"       = "us-east-2"
+          "ssm:resourceTag/project"   = "recount"
+          "ssm:resourceTag/component" = "collectors"
+        } }
+      },
+      {
+        Effect    = "Allow", Action = ["ssm:GetCommandInvocation"], Resource = "*"
+        Condition = local.collector_region
+      },
+      {
+        Effect   = "Allow", Action = ["s3:PutObject", "s3:GetObject", "s3:DeleteObject"]
+        Resource = "arn:aws:s3:::recount-collector-transfer-${var.expected_account_id}/release-collectors/*"
+      }
+    ]
+  })
 }
