@@ -21,6 +21,7 @@ fn configured_host_and_namespace_reject_control_characters() {
                     host_visibility: false,
                     tcp_rtt: false,
                     process_detail: Default::default(),
+                    process_distribution_group_cap: DEFAULT_PROCESS_DISTRIBUTION_GROUP_CAP,
                 },
                 LossTracker::default(),
             )
@@ -41,6 +42,7 @@ fn sampled_resources_obey_shared_identity_catalogue_and_window_contracts() {
             host_visibility: false,
             tcp_rtt: false,
             process_detail: Default::default(),
+            process_distribution_group_cap: DEFAULT_PROCESS_DISTRIBUTION_GROUP_CAP,
         },
         LossTracker::default(),
     )

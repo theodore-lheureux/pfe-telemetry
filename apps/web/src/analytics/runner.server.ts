@@ -242,10 +242,20 @@ async function scopesForQuery(
 		query.measures.map(({ metric }) => metric),
 		signal,
 	);
+	const coveragePartitions = new Map<string, string[]>();
 	const companions = query.heatmap
-		? query.measures.flatMap(({ name, metric }) =>
-				omissionMeasure(name, definitions.get(metric)?.presentation?.coverage),
-			)
+		? query.measures.flatMap((measure) => {
+				const definition = definitions.get(measure.metric);
+				const companions = omissionMeasure(
+					measure,
+					definition?.presentation?.coverage,
+				);
+				const partition = definition?.histogramScanPartition;
+				if (partition)
+					for (const { name } of companions)
+						coveragePartitions.set(name, partition);
+				return companions;
+			})
 		: [];
 	if (companions.length) {
 		const counters = await metricDefinitions(
@@ -275,7 +285,10 @@ async function scopesForQuery(
 				"INVALID_CALCULATION",
 				"Calculation does not apply to this metric",
 			);
-		return definition;
+		const partition = coveragePartitions.get(measure.name);
+		return partition
+			? { ...definition, coverageScanPartition: partition }
+			: definition;
 	});
 	return { query, scopes };
 }

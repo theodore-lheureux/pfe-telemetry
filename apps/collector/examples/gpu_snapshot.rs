@@ -13,6 +13,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             host_visibility: true,
             tcp_rtt: false,
             process_detail: Default::default(),
+            process_distribution_group_cap: 64,
         },
         LossTracker::default(),
     )?;

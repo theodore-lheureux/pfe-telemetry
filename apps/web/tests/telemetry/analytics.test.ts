@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
+import { capabilities } from "../../src/analytics/capabilities";
 import type { AnalyticsQuery } from "../../src/analytics/contracts";
 import {
 	listAttributes,
@@ -198,12 +199,16 @@ test("sources combine by count and by exact percentiles", async () => {
 	expect((await total("min")).series[0].points[0].value).toBe(10);
 });
 
+const nodeInt = (key: string, value: number) =>
+	`tuple('/${key}',toUInt8(3),NULL,toInt64(${value}),NULL,NULL,NULL)`;
+
 async function histogram(
 	project: string,
 	node: string,
 	bounds: number[],
 	counts: number[],
 	at = 0n,
+	group?: { uid: number; job: number },
 ) {
 	await fixture.client.command({
 		query: insertPoints({
@@ -211,7 +216,10 @@ async function histogram(
 			metric_kind: "toUInt8(3)",
 			temporality: "toUInt8(1)",
 			unit: "'1{busy_process}'",
-			metric_metadata: `[${stringNode("/recount.analytics.coverage.metric", "'recount.collection.process.coverage'")},${stringNode("/recount.analytics.coverage.omitted", "'cpu_idle'")},${stringNode("/recount.analytics.coverage.mode", "'excluded'")}]`,
+			metric_metadata: `[${stringNode("/recount.analytics.coverage.metric", "'recount.collection.process.coverage'")},${stringNode("/recount.analytics.coverage.omitted", "'cpu_idle'")},${stringNode("/recount.analytics.coverage.mode", "'excluded'")}${group ? `,${stringNode("/recount.analytics.histogram.scan_partition", "'node'")}` : ""}]`,
+			...(group && {
+				point_attributes: `[${nodeInt("process.real_user.id", group.uid)},${nodeInt("recount.slurm.job.id", group.job)}]`,
+			}),
 			int_value: "CAST(NULL, 'Nullable(Int64)')",
 			explicit_bounds: "{bounds:Array(Float64)}",
 			bucket_counts: "{counts:Array(UInt64)}",
@@ -225,7 +233,7 @@ async function histogram(
 			bounds,
 			counts,
 			sample: randomUUID(),
-			stream: `${node}/cpu`,
+			stream: group ? `${node}/cpu/${group.uid}/${group.job}` : `${node}/cpu`,
 			epoch: "epoch",
 		},
 	});
@@ -308,6 +316,106 @@ test("histogram percentiles pool counts on shared bounds, also for Other", async
 	expect([top.group, other.other]).toEqual([["node-a"], true]);
 	expect(top.points[0].value).toBeCloseTo(19.8);
 	expect(other.points[0].value).toBeCloseTo(9.9);
+});
+
+test("discovered histogram groups filter independently and pool on shared scans", async () => {
+	const project = randomUUID();
+	const bounds = [0, 10, 20];
+	const metric = "recount.node.process.cpu.utilization.distribution";
+	await histogram(project, "node", bounds, [0, 2, 0, 0], 0n, {
+		uid: 10,
+		job: 5,
+	});
+	await histogram(project, "node", bounds, [0, 2, 0, 0], 2n, {
+		uid: 10,
+		job: 5,
+	});
+	await histogram(project, "node", bounds, [0, 0, 4, 0], 2n, {
+		uid: 20,
+		job: 6,
+	});
+	for (const [at, uid, job, idle] of [
+		[0n, 10, 5, 1],
+		[2n, 10, 5, 1],
+		[2n, 20, 6, 4],
+	] as const) {
+		await fixture.client.command({
+			query: insertPoints({
+				metric_name: "'recount.collection.process.coverage'",
+				unit: "'{process}'",
+				point_attributes: `[${stringNode("/coverage", "'cpu_idle'")},${nodeInt("process.real_user.id", uid)},${nodeInt("recount.slurm.job.id", job)}]`,
+			}),
+			query_params: {
+				project,
+				source: "node",
+				host: "node",
+				time: (ms + at * SECOND).toString(),
+				integer: String(idle),
+				sample: randomUUID(),
+				stream: `coverage/${uid}/${job}`,
+				epoch: "epoch",
+			},
+		});
+	}
+	const definition = (await listMetrics(fixture.reader, project)).find(
+		(item) => item.name === metric,
+	);
+	const attributes = await listAttributes(fixture.reader, project, metric);
+	expect(capabilities(definition, attributes).attributes).toEqual(
+		expect.arrayContaining([
+			expect.objectContaining({
+				key: "process.real_user.id",
+				kind: 3,
+				scope: "point",
+			}),
+			expect.objectContaining({
+				key: "recount.slurm.job.id",
+				kind: 3,
+				scope: "point",
+			}),
+		]),
+	);
+	const query = {
+		shape: "timeseries",
+		heatmap: true,
+		range,
+		interval: "1m",
+		groupBy: ["node"],
+		measures: [{ name: "cpu", metric, calculation: "count", combine: "sum" }],
+	} satisfies AnalyticsQuery;
+	const counts = (result: Awaited<ReturnType<typeof run>>) =>
+		result.series[0]?.points[0]?.counts;
+	const omission = (result: Awaited<ReturnType<typeof run>>) =>
+		result.omissions?.[0]?.points[0]?.value;
+	const pooled = await run(project, query);
+	expect(counts(pooled)).toEqual([0, 2, 2, 0]);
+	expect(omission(pooled)).toBe(3);
+	const byUser = await run(project, {
+		...query,
+		groupBy: ['attributes["process.real_user.id"]'],
+	});
+	expect(
+		byUser.series.map(({ group, points }) => [group[0], points[0].value]),
+	).toEqual([
+		["20", 4],
+		["10", 2],
+	]);
+	for (const [field, value, expected, idle] of [
+		['attributes["process.real_user.id"]', "10", [0, 2, 0, 0], 1],
+		['attributes["recount.slurm.job.id"]', "6", [0, 0, 4, 0], 4],
+	] as const) {
+		const filtered = await run(project, {
+			...query,
+			measures: [
+				{
+					...query.measures[0],
+					filters: [{ field, op: "eq", values: [value] }],
+				},
+			],
+		});
+		expect(counts(filtered)).toEqual([...expected]);
+		expect(omission(filtered)).toBe(idle);
+	}
 });
 
 test("a spread bounds each value by the sources it combines", async () => {

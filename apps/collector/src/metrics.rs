@@ -39,6 +39,23 @@ fn presentation(definition: &Definition) -> Vec<KeyValue> {
     if !quantity.is_empty() {
         metadata.push(string("recount.analytics.quantity", quantity));
     }
+    if [
+        catalogue::NODE_PROCESS_CPU_DISTRIBUTION.name,
+        catalogue::NODE_PROCESS_RSS_DISTRIBUTION.name,
+        catalogue::NODE_PROCESS_IO_DISTRIBUTION.name,
+    ]
+    .contains(&name)
+    {
+        let partition = if name == catalogue::NODE_PROCESS_IO_DISTRIBUTION.name {
+            r#"node,attributes["disk.io.direction"]"#
+        } else {
+            "node"
+        };
+        metadata.push(string(
+            "recount.analytics.histogram.scan_partition",
+            partition,
+        ));
+    }
     if name == catalogue::DISCOVERED_PROCESSES.name {
         metadata.push(string("recount.analytics.heartbeat", "true"));
     }

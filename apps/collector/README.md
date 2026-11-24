@@ -80,6 +80,8 @@ These measurements are delta histograms. The UCUM unit describes the bucket boun
 
 The collector exports details for at most 64 processes per scan by default. Tracked executions take priority; other candidates are the top 16 by CPU or RSS and processes that cross a detail threshold. Set `RECOUNT_COLLECTOR_PROCESS_DETAIL_CAP` to change the cap, or to `0` to profile all verified visible processes on a node. The threshold defaults are `50` for `RECOUNT_COLLECTOR_PROCESS_DETAIL_CPU_PERCENT` (percentage of one logical CPU), `1073741824` for `RECOUNT_COLLECTOR_PROCESS_DETAIL_RSS_BYTES`, and `10485760` for `RECOUNT_COLLECTOR_PROCESS_DETAIL_IO_BYTES_PER_SECOND` (read plus write).
 
+Process CPU, memory and disk I/O distributions use up to 64 UID and Slurm job groups per node and scan by default. Set `RECOUNT_COLLECTOR_PROCESS_DISTRIBUTION_GROUP_CAP` to change this limit (minimum `1`, including the overflow group when needed). This setting is independent of the process detail cap.
+
 To profile only while a selected execution is observed on a node, set `"profile_executions": ["slurm:123"]` in that node's root-owned participant configuration. A fresh, admitted membership that still matches a visible process incarnation enables full node detail for the scan. This is a collection setting, not an access grant. On shared nodes, account for the fact that users who can set an execution label can claim a configured key. Full detail raises queue and ingestion volume and does not guarantee that otherwise unreadable process metrics become available.
 
 | Metric                          | Source                 | Scope   | OTLP value / unit                       | Dimensions                                                                      |

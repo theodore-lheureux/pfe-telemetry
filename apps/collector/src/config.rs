@@ -4,6 +4,7 @@ use clap::{Parser, ValueEnum};
 use tonic::transport::Endpoint;
 use uuid::Uuid;
 
+use crate::linux::DEFAULT_PROCESS_DISTRIBUTION_GROUP_CAP;
 use crate::{CollectorConfig, ProcessDetail, enrollment::EnrollmentConfig, spool::Result};
 
 /// Largest whole-second duration representable as UInt64 nanoseconds.
@@ -38,6 +39,9 @@ pub struct Config {
     /// Detail threshold in read plus write bytes per second.
     #[arg(long, env = "RECOUNT_COLLECTOR_PROCESS_DETAIL_IO_BYTES_PER_SECOND", default_value_t = ProcessDetail::default().io_bytes_per_second)]
     pub process_detail_io_bytes_per_second: u64,
+    /// Maximum process distribution groups per node, including overflow.
+    #[arg(long, env = "RECOUNT_COLLECTOR_PROCESS_DISTRIBUTION_GROUP_CAP", default_value_t = DEFAULT_PROCESS_DISTRIBUTION_GROUP_CAP, value_parser = clap::value_parser!(u32).range(1..=65536))]
+    pub process_distribution_group_cap: u32,
     /// Maximum bytes of queued Protobuf payloads.
     #[arg(long, env = "RECOUNT_COLLECTOR_QUEUE_MAX_BYTES", default_value_t = 64 * 1024 * 1024, value_parser = clap::value_parser!(u64).range(1024 * 1024..=1024 * 1024 * 1024))]
     pub queue_max_bytes: u64,
@@ -138,6 +142,7 @@ impl Config {
                 rss_bytes: self.process_detail_rss_bytes,
                 io_bytes_per_second: self.process_detail_io_bytes_per_second,
             },
+            process_distribution_group_cap: self.process_distribution_group_cap,
         }
     }
 

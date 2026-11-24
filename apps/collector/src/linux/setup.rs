@@ -32,6 +32,7 @@ impl Collector {
             host_visibility,
             tcp_rtt,
             process_detail,
+            process_distribution_group_cap,
         } = config;
         let host_id = host_id_or_machine_id(host_id)?;
         let boot_id = adapter::parse_identifier(
@@ -125,6 +126,7 @@ impl Collector {
             tcp_rtt: tcp_rtt.then(super::tcp_rtt::Worker::start).transpose()?,
             population: Default::default(),
             process_detail,
+            process_distribution_group_cap,
             tracked_processes: None,
         })
     }

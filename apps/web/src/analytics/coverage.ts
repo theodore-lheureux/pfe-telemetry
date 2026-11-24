@@ -1,4 +1,4 @@
-import type { MetricCoverage } from "./contracts";
+import type { Measure, MetricCoverage } from "./contracts";
 
 export function coverageMeasure(
 	name: string,
@@ -21,18 +21,19 @@ export function coverageMeasure(
 export const omissionName = (measure: string) => `${measure}~omitted`;
 
 export function omissionMeasure(
-	measure: string,
+	measure: Pick<Measure, "name" | "filters">,
 	coverage: MetricCoverage | undefined,
 ) {
 	if (coverage?.mode !== "excluded") return [];
+	const omitted = coverageMeasure(
+		omissionName(measure.name),
+		coverage.metric,
+		coverage.omitted,
+		"avg",
+		"sum",
+	);
 	return [
-		coverageMeasure(
-			omissionName(measure),
-			coverage.metric,
-			coverage.omitted,
-			"avg",
-			"sum",
-		),
+		{ ...omitted, filters: [...omitted.filters, ...(measure.filters ?? [])] },
 	];
 }
 

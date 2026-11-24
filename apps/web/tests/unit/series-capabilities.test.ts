@@ -47,6 +47,20 @@ test("an entire visual shares a scale", () => {
 	expect(format(2048).text).toBe("2 KiB/s");
 });
 
+test("histogram capabilities expose discovered user and job point attributes", () => {
+	const attributes = ["process.real_user.id", "recount.slurm.job.id"].map(
+		(key) => ({
+			metric: "custom.distribution",
+			scope: "point" as const,
+			key,
+			kind: 3,
+		}),
+	);
+	expect(
+		capabilities({ behavior: "histogram" }, attributes).attributes,
+	).toEqual(attributes);
+});
+
 test("ratio heatmaps reach 100% by default, extend for data, and honor explicit bounds", () => {
 	const heatmap = {
 		bounds: [0, 0.05, 0.5, 1, 2],

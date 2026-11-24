@@ -1,5 +1,5 @@
-use super::{Collector, ProcessDetail, process::ProcessSample};
-use crate::metrics::{Distribution, gauge, histogram, string};
+use super::{Collector, ProcessDetail, process::ProcessSample, process_distributions::Groups};
+use crate::metrics::{gauge, string};
 use opentelemetry_proto::tonic::metrics::v1::{Metric, ResourceMetrics, number_data_point::Value};
 use recount_telemetry_validation::catalogue;
 use std::{
@@ -115,28 +115,14 @@ impl Collector {
         samples: Vec<ProcessSample>,
         time: u64,
     ) -> io::Result<(Vec<ResourceMetrics>, Vec<Metric>, GpuIdentities)> {
-        let mut cpu = Distribution::new(vec![
-            0., 0.01, 0.05, 0.1, 0.25, 0.5, 1., 2., 4., 8., 16., 32., 64.,
-        ]);
-        let mut rss = Distribution::new(
-            std::iter::once(0.)
-                .chain((20..=36).map(|n| (1u64 << n) as f64))
-                .collect(),
+        let mut groups = Groups::new(
+            samples.iter().map(ProcessSample::distribution_group),
+            self.process_distribution_group_cap,
         );
-        let disk_bounds = || {
-            std::iter::once(0.)
-                .chain((12..=31).map(|n| (1u64 << n) as f64))
-                .collect()
-        };
-        let mut disk = [
-            Distribution::new(disk_bounds()),
-            Distribution::new(disk_bounds()),
-        ];
         let mut previous = std::mem::take(&mut self.population.previous);
         let mut candidates = Vec::with_capacity(samples.len());
         let mut gpu_identities = BTreeMap::new();
         let mut capped = 0;
-        let mut idle = 0;
         let mut detail = self.process_detail;
         {
             let tracked = self.tracked_processes.as_ref().map(|rx| rx.borrow());
@@ -165,35 +151,23 @@ impl Collector {
                             / self.ticks_per_second as f64,
                     )
                 });
-                // Only busy processes enter the CPU distribution; idle ones are counted.
-                match cpu_rate {
-                    Some(value) if value > 0.0 => cpu.observe(value),
-                    Some(_) => idle += 1,
-                    None => {}
-                }
                 let memory = s.rss.ok();
-                if let Some(value) = memory {
-                    rss.observe(value as f64);
-                }
-                let mut io = 0.0;
-                if let Some((p, (cur, prev))) = old
+                let disk = old
                     .as_ref()
                     .and_then(|p| now.disk.zip(p.disk).map(|d| (p, d)))
-                {
-                    for (i, dist) in disk.iter_mut().enumerate() {
-                        if let Some(value) = rate(cur[i], prev[i], now.disk_at, p.disk_at) {
-                            dist.observe(value);
-                            io += value;
-                        }
-                    }
-                }
+                    .map_or([None; 2], |(p, (cur, prev))| {
+                        std::array::from_fn(|i| rate(cur[i], prev[i], now.disk_at, p.disk_at))
+                    });
+                groups
+                    .for_key(s.distribution_group())
+                    .observe(cpu_rate, memory, disk);
                 candidates.push(Candidate {
                     identity,
                     tracked: tracked.is_some_and(|t| t.identities.contains(&identity)),
                     resident: old.is_some(),
                     cpu: cpu_rate,
                     rss: memory,
-                    io,
+                    io: disk.into_iter().flatten().sum(),
                 });
                 if self.population.previous.len() < MAX_BASELINES {
                     self.population.previous.insert(identity, now);
@@ -203,13 +177,13 @@ impl Collector {
             }
         }
         let (selected, eligible) = select(&candidates, &mut self.population.tracked_cursor, detail);
-        let coverage = [
+        let [cpu, rss, read, write] = groups.observation_counts();
+        let mut coverage = [
             ("verified", samples.len() as u64),
-            ("cpu", cpu.count()),
-            ("cpu_idle", idle),
-            ("rss", rss.count()),
-            ("disk_read", disk[0].count()),
-            ("disk_write", disk[1].count()),
+            ("cpu", cpu),
+            ("rss", rss),
+            ("disk_read", read),
+            ("disk_write", write),
             (
                 "baseline_missing",
                 candidates.iter().filter(|c| !c.resident).count() as u64,
@@ -230,33 +204,8 @@ impl Collector {
             )
         })
         .collect();
-        let mut metrics = vec![gauge(&catalogue::PROCESS_COVERAGE, coverage)];
-        let [read, write] = disk;
-        for (definition, points) in [
-            (
-                &catalogue::NODE_PROCESS_CPU_DISTRIBUTION,
-                cpu.finish(time, vec![]).into_iter().collect::<Vec<_>>(),
-            ),
-            (
-                &catalogue::NODE_PROCESS_RSS_DISTRIBUTION,
-                rss.finish(time, vec![]).into_iter().collect(),
-            ),
-            (
-                &catalogue::NODE_PROCESS_IO_DISTRIBUTION,
-                [
-                    read.finish(time, vec![string("disk.io.direction", "read")]),
-                    write.finish(time, vec![string("disk.io.direction", "write")]),
-                ]
-                .into_iter()
-                .flatten()
-                .collect(),
-            ),
-        ] {
-            if !points.is_empty() {
-                self.cycle_points += points.len() as u64;
-                metrics.push(histogram(definition, points));
-            }
-        }
+        let mut metrics = groups.emit(self, time, &mut coverage);
+        metrics.push(gauge(&catalogue::PROCESS_COVERAGE, coverage));
         let resources = samples
             .into_iter()
             .enumerate()

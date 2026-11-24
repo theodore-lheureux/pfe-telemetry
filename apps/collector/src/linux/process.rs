@@ -16,6 +16,7 @@ use recount_telemetry_validation::catalogue::{
 use recount_telemetry_validation::linux_adapter::{self as adapter, ProcessIdentity, Scope};
 
 use super::Collector;
+use super::process_distributions::GroupKey;
 use crate::{
     diagnostics::ReadStatus,
     identity::same_incarnation,
@@ -95,6 +96,13 @@ pub(super) struct ProcessSample {
 impl ProcessSample {
     pub fn identity(&self) -> (i32, u64) {
         (self.stat.pid, self.stat.starttime)
+    }
+
+    pub(super) fn distribution_group(&self) -> GroupKey {
+        GroupKey {
+            uid: self.attribution.uid,
+            job: self.attribution.job.map(|(job, _)| job),
+        }
     }
 }
 

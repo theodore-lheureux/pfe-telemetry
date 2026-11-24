@@ -961,6 +961,8 @@ mod tests {
                     host_visibility: false,
                     tcp_rtt: false,
                     process_detail: Default::default(),
+                    process_distribution_group_cap:
+                        crate::linux::DEFAULT_PROCESS_DISTRIBUTION_GROUP_CAP,
                 },
                 fixture.loss.clone(),
             )

@@ -174,6 +174,8 @@ export interface MetricDefinition {
 	unit: string;
 	description: string;
 	behavior: MetricBehavior;
+	/** Fields that identify histogram streams sampled together. */
+	histogramScanPartition?: string[];
 	presentation?: MetricPresentation;
 	firstSeen: Date;
 	lastSeen: Date;

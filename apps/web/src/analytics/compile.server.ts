@@ -92,21 +92,23 @@ function histogramCombined(
 	filters: string[],
 	keys: string,
 	calculation: Measure["calculation"],
+	partition: string[],
 ) {
 	// Points are summed per stream before the window, which then spans streams × buckets
 	// rather than every point and its counts.
 	return `WITH streams AS (
-  SELECT ${columns}, stream_id, explicit_bounds AS bounds, count() AS points,
+  SELECT ${columns}, ${scanColumns(partition)}stream_id, explicit_bounds AS bounds,
+    ${scanTimes(partition)},
     sumForEach(arrayMap(n -> toFloat64(n), bucket_counts)) AS stream_counts,
     sum(if(bitTest(statistics_present, 1), \`sum\`, NULL)) AS stream_total
   FROM ${source}
   WHERE ${[...filters, "bitAnd(flags, 1) = 0", "length(explicit_bounds) <= 64", "length(bucket_counts) = length(explicit_bounds) + 1"].join(" AND ")}
-  GROUP BY ${keys}bucket, stream_id, bounds
+  GROUP BY ${scanGroup(keys, partition)}stream_id, bounds
 ),
 base AS (
   SELECT ${keys}bucket, bounds,
     -- Each stream's scans in a bucket average into one, so counts are processes per scan.
-    sum(points) OVER (PARTITION BY stream_id, bucket) AS scans,
+    ${scanCount(keys, partition)} AS scans,
     arrayMap(n -> n / scans, stream_counts) AS counts,
     stream_total / scans AS total
   FROM streams
@@ -125,6 +127,53 @@ combined AS (
   SELECT *, ${histogramValue(calculation, "cumulative", "shared", "total")} AS value,
     NULL AS low, NULL AS high, NULL AS sources
   FROM pooled
+)`;
+}
+
+function scanColumns(partition: string[]) {
+	return partition
+		.map((field, index) => `${field} AS scan_${index}, `)
+		.join("");
+}
+
+const scanFields = (partition: string[]) =>
+	partition.map((_, index) => `scan_${index}, `).join("");
+
+/** Per-stream aggregates; a partitioned population also keeps each stream's scan times. */
+function scanTimes(partition: string[]) {
+	return `count() AS points${partition.length ? ", uniqExactState(time_unix_milli) AS times" : ""}`;
+}
+
+const scanGroup = (keys: string, partition: string[]) =>
+	`${keys}${scanFields(partition)}bucket, `;
+
+// A population's shards share a denominator even if some are absent in a scan; without
+// a partition, each stream's own scans are the denominator.
+function scanCount(keys: string, partition: string[]) {
+	if (!partition.length)
+		return "sum(points) OVER (PARTITION BY stream_id, bucket)";
+	return `uniqExactMerge(times) OVER (PARTITION BY ${scanGroup(keys, partition).slice(0, -2)})`;
+}
+
+function scanCoverageCombined(
+	columns: string,
+	source: string,
+	filters: string[],
+	keys: string,
+	partition: string[],
+) {
+	return `WITH streams AS (
+  SELECT ${columns}, ${scanColumns(partition)}stream_id, ${scanTimes(partition)}, sum(${VALUE}) AS v
+  FROM ${source}
+  WHERE ${[...filters, "bitAnd(flags, 1) = 0"].join(" AND ")}
+  GROUP BY ${scanGroup(keys, partition)}stream_id
+),
+normalized AS (
+  SELECT ${keys}bucket, v / ${scanCount(keys, partition)} AS value FROM streams
+),
+combined AS (
+  SELECT ${keys}bucket, sum(value) AS value, NULL AS low, NULL AS high, NULL AS sources
+  FROM normalized GROUP BY ${keys}bucket
 )`;
 }
 
@@ -301,6 +350,8 @@ export interface MeasureScope {
 	/** Stored kind of the measured metric, so mixed-kind names are never combined. */
 	kind: number;
 	behavior: MetricBehavior;
+	histogramScanPartition?: string[];
+	coverageScanPartition?: string[];
 }
 
 export interface CompiledQuery {
@@ -325,6 +376,21 @@ function executionGroup(filters: Filter[], params: Params) {
 	return `arrayJoin(if(empty(${keys}), [NULL], arrayMap(k -> toNullable(k), ${keys})))`;
 }
 
+function seriesDimensions(
+	usesExecution: boolean,
+	usesScanPartition: boolean,
+	groupBy: string[],
+) {
+	return [
+		"s.logical_series_id",
+		...(usesExecution || usesScanPartition ? ["s.source_id"] : []),
+		...(usesExecution ? ["s.resource_id", "s.resource_kind"] : []),
+		...groupBy.flatMap((field, index) =>
+			isPointField(field) ? [] : [`s.g${index}`],
+		),
+	].join(", ");
+}
+
 /** One measure's rows: its CTEs and final selection. */
 function measureSelect(
 	query: AnalyticsQuery,
@@ -343,6 +409,8 @@ function measureSelect(
 	].some((field) => continuityColumn(parseField(field)) !== undefined);
 	const metric = params.bind(measure.metric, "String");
 	const histogram = scope.behavior === "histogram";
+	const scanPartition =
+		scope.coverageScanPartition ?? scope.histogramScanPartition ?? [];
 	const unit = histogram
 		? ` AND temporality = 1 AND unit = ${params.bind(scope.unit ?? "", "String")}`
 		: "";
@@ -374,15 +442,7 @@ function measureSelect(
 	const pointSource = seriesPointSource(
 		`${SERIES_WINDOW} AND metric_name = ${metric} AND CAST(metric_kind, 'Int16') = ${params.bind(scope.kind, "Int16")}${unit}${seriesFilters}`,
 		POINT_WINDOW,
-		[
-			"s.logical_series_id",
-			...(usesExecution
-				? ["s.source_id", "s.resource_id", "s.resource_kind"]
-				: []),
-			...groupColumns
-				.filter((_, index) => !isPointField(groupBy[index]))
-				.map((column) => `s.${column}`),
-		].join(", "),
+		seriesDimensions(usesExecution, scanPartition.length > 0, groupBy),
 		`AND metric_name = ${metric}`,
 		staticGroups,
 		scope.behavior !== "counter",
@@ -396,7 +456,7 @@ function measureSelect(
 			? "intDiv(time_unix_milli, {step:UInt64}) * {step:UInt64}"
 			: "toUInt64(0)";
 	const source = usesExecution
-		? executionPointSource(points, histogram)
+		? executionPointSource(points, histogram || !!scope.coverageScanPartition)
 		: `(${points})`;
 	const groups = groupColumns.join(", ");
 	const keys = groups ? `${groups}, ` : "";
@@ -427,15 +487,30 @@ FROM ranked GROUP BY ${groupColumns.map((column) => `k_${column}`).join(", ")}, 
 			: `SELECT ${groupColumns.map((column) => `${column} AS k_${column}`).join(", ")}${groups ? ", " : ""}0 AS other, toString(bucket) AS bucket_ms, value AS series_value, rank AS series_rank,
   low AS series_low, high AS series_high, sources AS series_sources${layout[0]}
 FROM ranked WHERE rank <= {seriesLimit:UInt32} + 1`;
-	const combined = histogram
-		? histogramCombined(
-				`${columns}${bucket} AS bucket`,
-				source,
-				pointFilters,
-				keys,
-				measure.calculation,
-			)
-		: `WITH base AS (
+	const partitionFields = scanPartition.map((key) =>
+		fieldExpression(parseField(key), params),
+	);
+	const sampleColumns = `${columns}${bucket} AS bucket`;
+	let combined: string;
+	if (histogram) {
+		combined = histogramCombined(
+			sampleColumns,
+			source,
+			pointFilters,
+			keys,
+			measure.calculation,
+			partitionFields,
+		);
+	} else if (scope.coverageScanPartition) {
+		combined = scanCoverageCombined(
+			sampleColumns,
+			source,
+			pointFilters,
+			keys,
+			partitionFields,
+		);
+	} else {
+		combined = `WITH base AS (
   SELECT logical_series_id AS series, stream_id AS stream, series_id AS storage_series,
     ${columns}time_unix_milli AS t,
     ${bucket} AS bucket, ${VALUE} AS v
@@ -448,6 +523,7 @@ combined AS (
     ${low} AS low, ${high} AS high, count(per_series.value) AS sources
   FROM per_series GROUP BY ${keys}bucket
 )`;
+	}
 	return `${combined},
 ranked AS (
   SELECT *, dense_rank() OVER (ORDER BY weight DESC${groups ? `, ${groups}` : ""}) AS rank

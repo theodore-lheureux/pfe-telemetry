@@ -6,7 +6,7 @@ import type {
 	MetricDefinition,
 	MetricPresentation,
 } from "./contracts";
-import { attributeField, isFieldKey } from "./fields";
+import { attributeField, isFieldKey, parseAttributeField } from "./fields";
 import {
 	POINT_FINAL_SETTINGS,
 	seriesLastSeen,
@@ -76,11 +76,28 @@ function definition(row: MetricRow): MetricDefinition {
 		description: row.description,
 		label: row.metadata["/recount.analytics.label"] || undefined,
 		behavior: metricBehavior(row.kind, row.temporality, monotonic),
+		histogramScanPartition: scanPartition(row.metadata),
 		presentation: presentation(row.metadata),
 		defaultBreakdown: defaultBreakdown(row.metadata),
 		firstSeen: millisecondsDate(row.firstSeenMs),
 		lastSeen: millisecondsDate(row.lastSeenMs),
 	};
+}
+
+function scanPartition(metadata: MetricRow["metadata"]) {
+	const fields =
+		metadata["/recount.analytics.histogram.scan_partition"]?.split(",");
+	if (
+		fields?.[0] === "node" &&
+		fields.length <= 4 &&
+		fields
+			.slice(1)
+			.every(
+				(field) =>
+					parseAttributeField(field)?.scope === "point" && !isPointField(field),
+			)
+	)
+		return fields;
 }
 
 function defaultBreakdown(metadata: MetricRow["metadata"]) {

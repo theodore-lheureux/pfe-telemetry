@@ -2,6 +2,7 @@ mod gpu;
 mod network_io;
 mod node;
 mod process;
+mod process_distributions;
 mod process_population;
 mod setup;
 mod tcp_rtt;
@@ -44,7 +45,10 @@ pub struct CollectorConfig {
     /// Collect TCP RTT in the collector's network namespace.
     pub tcp_rtt: bool,
     pub process_detail: ProcessDetail,
+    pub process_distribution_group_cap: u32,
 }
+
+pub(crate) const DEFAULT_PROCESS_DISTRIBUTION_GROUP_CAP: u32 = 64;
 
 #[derive(Clone, Copy)]
 pub struct ProcessDetail {
@@ -89,6 +93,7 @@ pub struct Collector {
     tcp_rtt: Option<tcp_rtt::Worker>,
     population: process_population::Population,
     process_detail: ProcessDetail,
+    process_distribution_group_cap: u32,
     pub(crate) tracked_processes:
         Option<tokio::sync::watch::Receiver<crate::participants::TrackedProcesses>>,
 }
