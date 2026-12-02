@@ -18,6 +18,12 @@ initialize() {
     printf '%s=%s\n' "$key" "$identity" >> "$GITHUB_ENV"
 }
 
+# The broker accepts only SCRAM clients; each job owns its credentials.
+secrets=$PWD/.state/ci/kafka-secrets
+bash infra/kafka/render-secrets.sh "$secrets"
+export RECOUNT_KAFKA_SECRETS_DIRECTORY=$secrets
+printf 'RECOUNT_KAFKA_SECRETS_DIRECTORY=%s\n' "$secrets" >> "$GITHUB_ENV"
+
 initialize postgres
 initialize kafka
 docker compose up --no-build --no-recreate --no-deps --detach --wait --wait-timeout 180 postgres kafka
