@@ -185,7 +185,7 @@ test("members arrange dashboards of their project's insights; viewers only open 
 	expect(retried.tiles.map((tile) => tile.insight.id)).toEqual(
 		nodeHealth.tiles.map((tile) => tile.insight.id),
 	);
-	expect(nodeHealth.tiles).toHaveLength(6);
+	expect(nodeHealth.tiles).toHaveLength(template.tiles.length);
 	await saveInsight(
 		db,
 		{ id: writer.id },
@@ -335,7 +335,7 @@ test("members arrange dashboards of their project's insights; viewers only open 
 		fromSnapshot,
 	);
 	expect(restored.name).toBe("Team health");
-	expect(restored.tiles).toHaveLength(6);
+	expect(restored.tiles).toHaveLength(template.tiles.length);
 	expect(restored.tiles[0].options).toEqual({ color: "purple" });
 	expect(restored.tiles[0].insight.id).not.toBe(filled.tiles[0].insight.id);
 	expect(dashboardTemplate(restored).tiles).toEqual(
