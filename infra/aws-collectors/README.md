@@ -37,7 +37,8 @@ for the Ansible connection. It installs no collector and contains no application
 configuration or enrollment value.
 
 The [collector playbook](ansible/collector.yml) installs the selected release and
-systemd service. Installation verifies the archive checksum and requires one
+systemd service. It adds a 1 GiB swap file: a `t4g.nano` has 0.5 GiB of memory,
+which unattended upgrades can exhaust. Installation verifies the archive checksum and requires one
 regular ARM64 ELF executable. The running service never downloads or replaces its
 binary. At service start, enrollment is fetched through the instance role into
 root-only `/run` storage, then removed after `node.json` exists. Node keys and

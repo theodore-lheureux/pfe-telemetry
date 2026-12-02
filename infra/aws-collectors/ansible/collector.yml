@@ -44,6 +44,34 @@
         update_cache: true
         cache_valid_time: 3600
 
+    # t4g.nano has 0.5 GiB of memory; without swap, unattended upgrades exhausted it
+    # and the OOM killer left a collector stopped until the instance was rebooted.
+    - name: Create a 1 GiB swap file
+      ansible.builtin.command: fallocate -l 1G /swapfile
+      args:
+        creates: /swapfile
+      register: recount_swapfile
+
+    - name: Restrict the swap file to root
+      ansible.builtin.file:
+        path: /swapfile
+        owner: root
+        group: root
+        mode: "0600"
+
+    - name: Format the new swap file
+      ansible.builtin.command: mkswap /swapfile
+      when: recount_swapfile is changed
+
+    - name: Enable the swap file at boot
+      ansible.builtin.lineinfile:
+        path: /etc/fstab
+        line: /swapfile none swap sw 0 0
+
+    - name: Enable the swap file now
+      ansible.builtin.command: swapon --all
+      changed_when: false
+
     - name: Create private collector directories
       ansible.builtin.file:
         path: "{{ item }}"
