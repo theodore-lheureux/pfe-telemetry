@@ -3,6 +3,24 @@ import { Pool } from "pg";
 import { applyMigrations } from "../scripts/migrations";
 import { createDatabase } from "../src/db/client.server";
 
+/**
+ * Drops a disposable test database once its sessions have closed. `pool.end()` can resolve
+ * before the server ends a session, and FORCE would then terminate a client that no longer
+ * listens for errors.
+ */
+export async function dropTestDatabase(admin: Pool, name: string) {
+	const deadline = Date.now() + 10_000;
+	while (Date.now() < deadline) {
+		const { rows } = await admin.query(
+			"SELECT count(*)::int AS sessions FROM pg_stat_activity WHERE datname = $1",
+			[name],
+		);
+		if (rows[0].sessions === 0) break;
+		await Bun.sleep(100);
+	}
+	await admin.query(`DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`);
+}
+
 export async function createTestDatabase(prefix: string, max = 4) {
 	if (!/^[a-z_]{1,14}$/.test(prefix))
 		throw new Error("Invalid test database prefix");
@@ -24,7 +42,7 @@ export async function createTestDatabase(prefix: string, max = 4) {
 		} finally {
 			try {
 				if (created) {
-					await admin.query(`DROP DATABASE "${name}" WITH (FORCE)`);
+					await dropTestDatabase(admin, name);
 					created = false;
 				}
 			} finally {

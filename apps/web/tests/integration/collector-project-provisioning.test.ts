@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { Pool } from "pg";
 import { applyMigrations } from "../../scripts/migrations";
 import { provisionCollectorProject } from "../../scripts/provision-collector-project";
+import { dropTestDatabase } from "../database";
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
 if (!databaseUrl) throw new Error("Disposable TEST_DATABASE_URL is required");
@@ -58,7 +59,7 @@ test("operator provisioning preserves unverified accounts, canonical ownership a
 		);
 	} finally {
 		await inspect?.end();
-		await admin.query(`DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`);
+		await dropTestDatabase(admin, name);
 		await admin.end();
 		await rm(directory, { recursive: true, force: true });
 	}

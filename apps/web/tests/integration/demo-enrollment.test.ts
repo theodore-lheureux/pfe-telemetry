@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { Pool } from "pg";
 import { applyMigrations } from "../../scripts/migrations";
 import { provisionDemoCollectors } from "../../scripts/provision-demo-collectors";
+import { dropTestDatabase } from "../database";
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
 if (!databaseUrl) throw new Error("Disposable TEST_DATABASE_URL is required");
@@ -67,7 +68,7 @@ test("local demo enrollment reuses canonical ownership and tokens, and refuses l
 			await inspect.end();
 		}
 	} finally {
-		await admin.query(`DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`);
+		await dropTestDatabase(admin, name);
 		await admin.end();
 		await rm(directory, { recursive: true, force: true });
 	}
