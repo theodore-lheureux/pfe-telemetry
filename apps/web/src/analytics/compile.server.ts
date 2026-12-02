@@ -93,14 +93,23 @@ function histogramCombined(
 	keys: string,
 	calculation: Measure["calculation"],
 ) {
-	return `WITH base AS (
-  SELECT ${columns}, explicit_bounds AS bounds,
-    -- Each stream's scans in a bucket average into one, so counts are processes per scan.
-    count() OVER (PARTITION BY stream_id, bucket) AS scans,
-    arrayMap(n -> toFloat64(n) / scans, bucket_counts) AS counts,
-    if(bitTest(statistics_present, 1), \`sum\`, NULL) / scans AS total
+	// Points are summed per stream before the window, which then spans streams × buckets
+	// rather than every point and its counts.
+	return `WITH streams AS (
+  SELECT ${columns}, stream_id, explicit_bounds AS bounds, count() AS points,
+    sumForEach(arrayMap(n -> toFloat64(n), bucket_counts)) AS stream_counts,
+    sum(if(bitTest(statistics_present, 1), \`sum\`, NULL)) AS stream_total
   FROM ${source}
   WHERE ${[...filters, "bitAnd(flags, 1) = 0", "length(explicit_bounds) <= 64", "length(bucket_counts) = length(explicit_bounds) + 1"].join(" AND ")}
+  GROUP BY ${keys}bucket, stream_id, bounds
+),
+base AS (
+  SELECT ${keys}bucket, bounds,
+    -- Each stream's scans in a bucket average into one, so counts are processes per scan.
+    sum(points) OVER (PARTITION BY stream_id, bucket) AS scans,
+    arrayMap(n -> n / scans, stream_counts) AS counts,
+    stream_total / scans AS total
+  FROM streams
 ),
 layouts AS (
   SELECT ${keys}bucket, bounds, arrayCumSum(sumForEach(counts)) AS running, sum(total) AS total,
