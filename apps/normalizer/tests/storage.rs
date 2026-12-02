@@ -1031,11 +1031,13 @@ async fn invalid_initialized_image_start_cannot_change_files_or_acknowledge_pend
     let environment = inspect("{{range .Config.Env}}{{println .}}{{end}}")
         .lines()
         .map(|line| {
-            let (key, value) = line
-                .split_once('=')
-                .expect("single-line synthetic container environment required");
+            // Compose records a declared but unset variable as its bare name.
+            let (key, value) = match line.split_once('=') {
+                Some((key, value)) => (key, Some(value.to_owned())),
+                None => (line, None),
+            };
             assert!(key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'));
-            (key.to_owned(), value.to_owned())
+            (key.to_owned(), value)
         })
         .collect::<Vec<_>>();
     assert!(
@@ -1224,7 +1226,11 @@ async fn invalid_initialized_image_start_cannot_change_files_or_acknowledge_pend
         &entrypoint[0],
     ]);
     for (key, value) in &environment {
-        launch.args(["--env", key]).env(key, value);
+        launch.args(["--env", key]);
+        match value {
+            Some(value) => launch.env(key, value),
+            None => launch.env_remove(key),
+        };
     }
     let failed = launch
         .arg(&image)

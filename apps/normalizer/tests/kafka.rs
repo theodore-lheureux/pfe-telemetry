@@ -434,23 +434,44 @@ async fn natural_time_and_byte_expiry_warn_count_and_resume_the_suffix() {
             ));
         }
         committed(&observer, &env.raw, 0, high).await;
-        let expected: BTreeMap<_, _> = recount_normalizer::prepare(
-            &body,
-            Some(&key),
-            3,
-            recount_telemetry_validation::validate::Limits::default(),
-        )
-        .unwrap()
-        .into_iter()
-        .map(|record| {
-            let row = AnalyticalPoint::decode(record.payload.as_slice()).unwrap();
-            ((0, (high - 1) as u64, position(&row)), observation(row))
-        })
-        .collect();
-        assert_eq!(
-            collect(&reader, expected.len(), "retained suffix").await,
-            expected
-        );
+        // Offsets are committed only after their output is confirmed, and the broker
+        // may delete more of the prefix while the worker resumes: the output must be
+        // exactly the records of one contiguous retained suffix.
+        let mut produced = BTreeMap::new();
+        let mut quiet = Instant::now();
+        while quiet.elapsed() < Duration::from_secs(2) {
+            if let Some(message) = reader.poll(Duration::from_millis(100)) {
+                let point = AnalyticalPoint::decode(message.unwrap().payload().unwrap()).unwrap();
+                produced.insert(
+                    (point.raw_partition, point.raw_offset, position(&point)),
+                    observation(point),
+                );
+                quiet = Instant::now();
+            }
+        }
+        let first = produced
+            .keys()
+            .map(|(_, offset, _)| *offset)
+            .min()
+            .expect("retained suffix produced no rows");
+        assert!(first >= low as u64, "output precedes the retained prefix");
+        let expected: BTreeMap<_, _> = (first..high as u64)
+            .flat_map(|offset| {
+                recount_normalizer::prepare(
+                    &body,
+                    Some(&key),
+                    3,
+                    recount_telemetry_validation::validate::Limits::default(),
+                )
+                .unwrap()
+                .into_iter()
+                .map(move |record| {
+                    let row = AnalyticalPoint::decode(record.payload.as_slice()).unwrap();
+                    ((0, offset, position(&row)), observation(row))
+                })
+            })
+            .collect();
+        assert_eq!(produced, expected);
         let metric = std::fs::read_to_string(&metrics).unwrap();
         let resets: u64 = metric
             .lines()
