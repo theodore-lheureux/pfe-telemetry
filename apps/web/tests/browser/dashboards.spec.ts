@@ -11,7 +11,7 @@ import { createOrganization } from "../../src/organizations/organizations.server
 import { createProject } from "../../src/organizations/projects.server";
 import { settingsPath } from "../settings-path";
 import { data, expect, test } from "./fixtures";
-import { clearTelemetry, seedRecentTelemetry } from "./telemetry-seed";
+import { clearTelemetry, seedNodeTelemetry } from "./telemetry-seed";
 
 const allowed = process.env.RECOUNT_ACTIVITY_TEST_ALLOW_PUBLISH === "1";
 test.skip(
@@ -76,13 +76,7 @@ test("dashboards arrange saved insights as tiles over one time range", async ({
 		log: { level: ClickHouseLogLevel.OFF },
 	});
 	try {
-		await seedRecentTelemetry(
-			clickhouse,
-			project.id,
-			["recount.node.cpu.time"],
-			30,
-			20_000,
-		);
+		await seedNodeTelemetry(clickhouse, project.id);
 		await page.goto(
 			`${workspace.origin}/organizations/${organization.id}/projects/${project.id}/dashboards`,
 		);

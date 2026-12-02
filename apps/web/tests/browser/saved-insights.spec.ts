@@ -3,7 +3,7 @@ import { ClickHouseLogLevel, createClient } from "@clickhouse/client";
 import { createOrganization } from "../../src/organizations/organizations.server";
 import { createProject } from "../../src/organizations/projects.server";
 import { data, expect, test } from "./fixtures";
-import { clearTelemetry, seedRecentTelemetry } from "./telemetry-seed";
+import { clearTelemetry, seedNodeTelemetry } from "./telemetry-seed";
 
 const allowed = process.env.RECOUNT_ACTIVITY_TEST_ALLOW_PUBLISH === "1";
 test.skip(
@@ -43,13 +43,7 @@ test("insights are saved from Explore and managed from the Saved list", async ({
 		log: { level: ClickHouseLogLevel.OFF },
 	});
 	try {
-		await seedRecentTelemetry(
-			clickhouse,
-			project.id,
-			["recount.node.cpu.time"],
-			15,
-			20_000,
-		);
+		await seedNodeTelemetry(clickhouse, project.id);
 		const insights = `${workspace.origin}/organizations/${organization.id}/projects/${project.id}/insights`;
 		await page.goto(insights);
 		await expect(

@@ -3,7 +3,7 @@ import { ClickHouseLogLevel, createClient } from "@clickhouse/client";
 import { createOrganization } from "../../src/organizations/organizations.server";
 import { createProject } from "../../src/organizations/projects.server";
 import { data, expect, test } from "./fixtures";
-import { clearTelemetry, seedRecentTelemetry } from "./telemetry-seed";
+import { clearTelemetry, seedNodeTelemetry } from "./telemetry-seed";
 
 const allowed = process.env.RECOUNT_ACTIVITY_TEST_ALLOW_PUBLISH === "1";
 test.skip(
@@ -43,19 +43,7 @@ test("Insights shows the Node health template and charts discovered metrics in E
 		log: { level: ClickHouseLogLevel.OFF },
 	});
 	try {
-		await seedRecentTelemetry(
-			clickhouse,
-			project.id,
-			[
-				"recount.node.cpu.time",
-				"recount.node.memory.total",
-				"recount.node.memory.available",
-				"recount.collection.discovered.processes",
-			],
-			60,
-			50_000,
-			true,
-		);
+		await seedNodeTelemetry(clickhouse, project.id);
 		await page.goto(
 			`${workspace.origin}/organizations/${organization.id}/projects/${project.id}`,
 		);
