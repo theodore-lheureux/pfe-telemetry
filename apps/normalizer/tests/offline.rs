@@ -93,7 +93,7 @@ fn declaration_validation_needs_no_backends_and_preserves_cli_precedence() {
             .read_to_string(&mut errors)
             .unwrap();
         assert!(status.success(), "{args:?}: {errors}");
-        assert!(output.contains("declarations only"));
+        assert_eq!(output.trim_end(), "configuration valid");
         assert!(errors.is_empty());
     }
 }
