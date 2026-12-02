@@ -1,10 +1,11 @@
 import { expect, test } from "bun:test";
 import { createHash, randomUUID } from "node:crypto";
-import { CompressionTypes, Kafka, logLevel } from "kafkajs";
+import { CompressionTypes } from "kafkajs";
 import { Root } from "protobufjs/light";
 import { liveShard } from "../../src/activity/codec.server";
 import generated from "../../src/activity/generated/descriptors.json";
 import { createLiveGateway } from "../../src/activity/live-gateway.server";
+import { activityKafka } from "../browser/activity-kafka";
 
 const enabled = process.env.RECOUNT_ACTIVITY_TEST_ALLOW_PUBLISH === "1";
 const root = Root.fromJSON(generated.schema);
@@ -17,8 +18,7 @@ const otlpType = root.lookupType(
 test.skipIf(!enabled)(
 	"shared Live gateway tails active shards, isolates projects and inspects retained packets after restart",
 	async () => {
-		const brokers = process.env.RECOUNT_ACTIVITY_KAFKA_BROKERS?.split(",");
-		if (!brokers?.length)
+		if (!process.env.RECOUNT_ACTIVITY_KAFKA_BROKERS)
 			throw new Error("Explicit reused Kafka endpoint required");
 		const prefix = `recount.test.activity.${randomUUID()}`;
 		const topic = `${prefix}.live`,
@@ -38,11 +38,7 @@ test.skipIf(!enabled)(
 		const headers = {
 			Authorization: `Bearer ${process.env.RECOUNT_LIVE_GATEWAY_SECRET}`,
 		};
-		const kafka = new Kafka({
-			brokers,
-			clientId: prefix,
-			logLevel: logLevel.NOTHING,
-		});
+		const kafka = activityKafka();
 		const admin = kafka.admin(),
 			producer = kafka.producer();
 		const projectId = randomUUID();

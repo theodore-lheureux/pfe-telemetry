@@ -520,9 +520,17 @@ struct Environment {
 impl Environment {
     fn command(&self) -> Command {
         let mut command = Command::new(&self.binary);
+        // Fixtures use the broker directly; the executable authenticates as its service.
         command
             .env_clear()
-            .env("RECOUNT_KAFKA_BOOTSTRAP", &self.broker)
+            .env(
+                "RECOUNT_KAFKA_BOOTSTRAP",
+                setting("RECOUNT_NORMALIZER_TEST_SERVICE_BROKER"),
+            )
+            .env(
+                "RECOUNT_KAFKA_PASSWORD_FILE",
+                setting("RECOUNT_NORMALIZER_TEST_PASSWORD_FILE"),
+            )
             .env("RECOUNT_RAW_TOPIC", &self.raw)
             .env("RECOUNT_NORMALIZED_TOPIC", &self.normalized)
             .env("RECOUNT_LATE_TOPIC", &self.late)

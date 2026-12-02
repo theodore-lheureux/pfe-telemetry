@@ -88,7 +88,9 @@ Configuration tests cover invalid limits and incoherent transport headroom. The 
 The ignored `tests/kafka.rs` harness needs precreated **empty**, three-partition raw, normalized and late topics with the default 6 MiB/2 MiB broker caps and an unused group, all named under `recount.test.normalizer.`. Run the native harness with `--ignored --nocapture` only against that allocated namespace, or execute the same host-built Linux artifacts in an allocated Linux environment. Supply:
 
 - `RECOUNT_NORMALIZER_TEST_ALLOW_PUBLISH=1`
-- `RECOUNT_NORMALIZER_TEST_BROKER`
+- `RECOUNT_NORMALIZER_TEST_BROKER`, an unauthenticated listener for the fixtures
+- `RECOUNT_NORMALIZER_TEST_SERVICE_BROKER`, a SCRAM-SHA-512 listener of the same broker for the spawned normalizer
+- `RECOUNT_NORMALIZER_TEST_PASSWORD_FILE`, the `normalizer` principal's password file
 - `RECOUNT_NORMALIZER_TEST_RAW_TOPIC`
 - `RECOUNT_NORMALIZER_TEST_NORMALIZED_TOPIC`
 - `RECOUNT_NORMALIZER_TEST_LATE_TOPIC`, which receives the fixtures' points because they are older than the recent window
