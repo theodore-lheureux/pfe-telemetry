@@ -99,10 +99,10 @@ impl ProcessSample {
     }
 
     pub(super) fn distribution_group(&self) -> GroupKey {
-        GroupKey {
-            uid: self.attribution.uid,
-            job: self.attribution.job.map(|(job, _)| job),
-        }
+        GroupKey::new(
+            self.attribution.uid,
+            self.attribution.job.map(|(job, _)| job),
+        )
     }
 }
 

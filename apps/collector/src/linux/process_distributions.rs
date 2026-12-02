@@ -6,10 +6,28 @@ use recount_telemetry_validation::{catalogue, linux_adapter as adapter};
 use super::Collector;
 use crate::metrics::{Distribution, histogram, integer, string};
 
+const GROUP_ATTRIBUTE: &str = "recount.process.distribution.group";
+/// Linux's default `UID_MIN`: lower UIDs belong to system accounts.
+const FIRST_LOGIN_UID: u32 = 1000;
+
+/// `System` sorts first, so the group cap never folds it into overflow.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub(super) struct GroupKey {
-    pub uid: Option<u32>,
-    pub job: Option<u32>,
+pub(super) enum GroupKey {
+    /// System accounts outside a job share one group instead of one per daemon account.
+    System,
+    Process {
+        uid: Option<u32>,
+        job: Option<u32>,
+    },
+}
+
+impl GroupKey {
+    pub fn new(uid: Option<u32>, job: Option<u32>) -> Self {
+        match (uid, job) {
+            (Some(uid), None) if uid < FIRST_LOGIN_UID => Self::System,
+            (uid, job) => Self::Process { uid, job },
+        }
+    }
 }
 
 pub(super) struct Groups {
@@ -77,25 +95,23 @@ impl Groups {
             .chain(self.other.map(|group| (None, group)));
         for (key, group) in groups {
             let mut attributes: Vec<_> = host.clone().into_iter().collect();
-            if let Some(key) = key {
-                attributes.extend(
-                    key.uid
-                        .map(|uid| integer(adapter::REAL_USER_ID, uid.into())),
-                );
-                attributes.extend(
-                    key.job
-                        .map(|job| integer(adapter::SLURM_JOB_ID, job.into())),
-                );
-            } else {
-                attributes.push(string("recount.process.distribution.group", "other"));
-                let mut overflow = attributes.clone();
-                overflow.push(string("coverage", "group_overflow"));
-                coverage.push(collector.measurement_point(
-                    Value::AsInt(group.processes as i64),
-                    time,
-                    0,
-                    overflow,
-                ));
+            match key {
+                Some(GroupKey::Process { uid, job }) => {
+                    attributes.extend(uid.map(|uid| integer(adapter::REAL_USER_ID, uid.into())));
+                    attributes.extend(job.map(|job| integer(adapter::SLURM_JOB_ID, job.into())));
+                }
+                Some(GroupKey::System) => attributes.push(string(GROUP_ATTRIBUTE, "system")),
+                None => {
+                    attributes.push(string(GROUP_ATTRIBUTE, "other"));
+                    let mut overflow = attributes.clone();
+                    overflow.push(string("coverage", "group_overflow"));
+                    coverage.push(collector.measurement_point(
+                        Value::AsInt(group.processes as i64),
+                        time,
+                        0,
+                        overflow,
+                    ));
+                }
             }
             let mut idle = attributes.clone();
             idle.push(string("coverage", "cpu_idle"));
@@ -183,11 +199,29 @@ mod tests {
     use opentelemetry_proto::tonic::metrics::v1::metric::Data;
     use std::time::Duration;
 
+    /// A login user's key; `uid` is an offset from the first login UID.
     fn key(uid: u32, job: Option<u32>) -> GroupKey {
-        GroupKey {
-            uid: Some(uid),
-            job,
+        GroupKey::new(Some(FIRST_LOGIN_UID + uid), job)
+    }
+
+    #[test]
+    fn system_accounts_outside_jobs_share_one_group_that_survives_the_cap() {
+        assert_eq!(GroupKey::new(Some(0), None), GroupKey::System);
+        assert_eq!(GroupKey::new(Some(999), None), GroupKey::System);
+        for (uid, job) in [
+            (Some(0), Some(7)),
+            (Some(FIRST_LOGIN_UID), None),
+            (None, None),
+        ] {
+            assert_eq!(GroupKey::new(uid, job), GroupKey::Process { uid, job });
         }
+        let keys = [key(1, None), GroupKey::new(Some(81), None), key(0, None)];
+        let capped = Groups::new(keys.into_iter(), 2);
+        assert_eq!(
+            capped.named.keys().copied().collect::<Vec<_>>(),
+            [GroupKey::System]
+        );
+        assert!(capped.other.is_some());
     }
 
     #[test]
@@ -246,7 +280,7 @@ mod tests {
             job.attributes,
             [
                 string(adapter::HOST_ID, "host"),
-                integer(adapter::REAL_USER_ID, 5),
+                integer(adapter::REAL_USER_ID, 1005),
                 integer(adapter::SLURM_JOB_ID, 7),
             ]
         );
@@ -267,7 +301,7 @@ mod tests {
             idle.attributes,
             [
                 string(adapter::HOST_ID, "host"),
-                integer(adapter::REAL_USER_ID, 5),
+                integer(adapter::REAL_USER_ID, 1005),
                 string("coverage", "cpu_idle"),
             ]
         );
