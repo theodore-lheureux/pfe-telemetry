@@ -953,12 +953,14 @@ async fn unclean_restart_preserves_rows_and_owned_checkpoint_replay_preserves_id
     storage.observer.commit(&offsets, CommitMode::Sync).unwrap();
     assert_eq!(storage.checkpoint(), Offset::Offset(0));
     let physical = storage.count(false);
+    // Other views on the Kafka table consume as soon as it attaches; the points view
+    // must already be attached, or the replay commits past its rows.
     storage.sql(&format!(
-        "ATTACH TABLE {}.normalized_kafka",
+        "ATTACH TABLE {}.ingest_metric_points",
         storage.database
     ));
     storage.sql(&format!(
-        "ATTACH TABLE {}.ingest_metric_points",
+        "ATTACH TABLE {}.normalized_kafka",
         storage.database
     ));
     storage

@@ -16,7 +16,7 @@ export async function dropTestDatabase(admin: Pool, name: string) {
 			[name],
 		);
 		if (rows[0].sessions === 0) break;
-		await Bun.sleep(100);
+		await new Promise((resolve) => setTimeout(resolve, 100));
 	}
 	await admin.query(`DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`);
 }
