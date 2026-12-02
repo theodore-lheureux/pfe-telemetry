@@ -31,3 +31,15 @@ just --no-dotenv local topics-create
 just --no-dotenv local topics-verify
 initialize clickhouse
 just --no-dotenv local up
+
+# Storage and participant tests create topics and groups under the job's namespace,
+# which the configured per-topic ACLs do not cover.
+namespace=${RECOUNT_STORAGE_TEST_NAMESPACE:?}
+grant() {
+    docker compose --profile tools run --rm --no-deps --entrypoint /opt/kafka/bin/kafka-acls.sh kafka-topics \
+        --bootstrap-server kafka:9092 --command-config /run/recount-kafka/admin.properties \
+        --add --resource-pattern-type prefixed "$@" > /dev/null
+}
+grant --allow-principal User:clickhouse --operation Read --topic "$namespace." --group "$namespace."
+grant --allow-principal User:ingestion-api --operation Write --operation DescribeConfigs --topic "$namespace."
+printf 'RECOUNT_KAFKA_TEST_ADMIN_PASSWORD_FILE=%s\n' "$secrets/admin.password" >> "$GITHUB_ENV"

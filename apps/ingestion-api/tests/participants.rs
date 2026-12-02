@@ -27,6 +27,22 @@ use std::{
 use tokio::{net::TcpListener, sync::oneshot};
 use tonic::{Request, Status, metadata::MetadataMap};
 use uuid::Uuid;
+
+/// Fixtures authenticate as the broker administrator when the broker requires SCRAM.
+fn fixture_client(broker: &str) -> ClientConfig {
+    let mut config = ClientConfig::new();
+    config.set("bootstrap.servers", broker);
+    let path = std::env::var_os("RECOUNT_KAFKA_TEST_ADMIN_PASSWORD_FILE");
+    for (key, value) in recount_telemetry_validation::kafka_auth::from_file("admin", path)
+        .unwrap()
+        .into_iter()
+        .flatten()
+    {
+        config.set(key, value);
+    }
+    config
+}
+
 #[path = "../../../tests/fixtures/telemetry/participants.rs"]
 #[allow(dead_code)]
 mod cases;
@@ -132,10 +148,7 @@ async fn participant_facts_replay_through_native_clickhouse() {
     let database = format!("recount_execution_{suffix}");
     eprintln!("participant_allocation database={database} topic={topic} group={group}");
     let broker = setting("RECOUNT_STORAGE_TEST_BROKER");
-    let admin: AdminClient<_> = ClientConfig::new()
-        .set("bootstrap.servers", &broker)
-        .create()
-        .unwrap();
+    let admin: AdminClient<_> = fixture_client(&broker).create().unwrap();
     let created = admin
         .create_topics(
             &[NewTopic::new(&topic, 1, TopicReplication::Fixed(1))
@@ -145,8 +158,7 @@ async fn participant_facts_replay_through_native_clickhouse() {
         .await
         .unwrap();
     assert!(created.iter().all(Result::is_ok));
-    let observer: BaseConsumer = ClientConfig::new()
-        .set("bootstrap.servers", &broker)
+    let observer: BaseConsumer = fixture_client(&broker)
         .set("group.id", &group)
         .set("enable.auto.commit", "false")
         .set("enable.auto.offset.store", "false")

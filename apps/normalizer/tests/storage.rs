@@ -17,6 +17,21 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
+/// Fixtures authenticate as the broker administrator when the broker requires SCRAM.
+fn fixture_client(broker: &str) -> ClientConfig {
+    let mut config = ClientConfig::new();
+    config.set("bootstrap.servers", broker);
+    let path = std::env::var_os("RECOUNT_KAFKA_TEST_ADMIN_PASSWORD_FILE");
+    for (key, value) in recount_telemetry_validation::kafka_auth::from_file("admin", path)
+        .unwrap()
+        .into_iter()
+        .flatten()
+    {
+        config.set(key, value);
+    }
+    config
+}
+
 fn setting(name: &str) -> String {
     std::env::var(name).unwrap_or_else(|_| panic!("missing explicit integration setting: {name}"))
 }
@@ -77,10 +92,7 @@ impl Storage {
         let group = format!("{topic}.consumer");
         let late = format!("{topic}.late");
         let broker = setting("RECOUNT_STORAGE_TEST_BROKER");
-        let admin: AdminClient<_> = ClientConfig::new()
-            .set("bootstrap.servers", &broker)
-            .create()
-            .unwrap();
+        let admin: AdminClient<_> = fixture_client(&broker).create().unwrap();
         let topic_config = NewTopic::new(&topic, 1, TopicReplication::Fixed(1))
             .set("max.message.bytes", "2097152")
             .set("retention.bytes", "134217728")
@@ -101,8 +113,7 @@ impl Storage {
             "requires fresh owned topic: {results:?}"
         );
         let observer = Self::consumer(&broker, &group);
-        let producer = ClientConfig::new()
-            .set("bootstrap.servers", &broker)
+        let producer = fixture_client(&broker)
             .set("enable.idempotence", "true")
             .set("acks", "all")
             .set("message.timeout.ms", "10000")
@@ -151,8 +162,7 @@ impl Storage {
     }
 
     fn consumer(broker: &str, group: &str) -> BaseConsumer {
-        ClientConfig::new()
-            .set("bootstrap.servers", broker)
+        fixture_client(broker)
             .set("group.id", group)
             .set("enable.auto.commit", "false")
             .set("enable.auto.offset.store", "false")
@@ -329,10 +339,7 @@ impl Storage {
 
     async fn close(self) {
         self.sql(&format!("DROP DATABASE {} SYNC", self.database));
-        let admin: AdminClient<_> = ClientConfig::new()
-            .set("bootstrap.servers", &self.broker)
-            .create()
-            .unwrap();
+        let admin: AdminClient<_> = fixture_client(&self.broker).create().unwrap();
         let result = admin
             .delete_topics(
                 &[&self.topic, &self.late],
@@ -585,10 +592,7 @@ async fn poison_is_visible_without_rows_or_checkpoint_advance() {
 async fn dead_letter_sink_catches_up_and_project_reads_deduplicate() {
     let storage = Storage::new(false, false).await;
     let topic = format!("{}.dead-letter", storage.topic);
-    let admin: AdminClient<_> = ClientConfig::new()
-        .set("bootstrap.servers", &storage.broker)
-        .create()
-        .unwrap();
+    let admin: AdminClient<_> = fixture_client(&storage.broker).create().unwrap();
     let created = admin
         .create_topics(
             &[NewTopic::new(&topic, 1, TopicReplication::Fixed(1))],

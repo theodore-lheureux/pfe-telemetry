@@ -8,7 +8,15 @@ pub fn required(principal: &str) -> Result<(), &'static str> {
 }
 
 pub fn settings(principal: &str) -> Result<Option<[(&'static str, String); 4]>, &'static str> {
-    let Some(path) = std::env::var_os("RECOUNT_KAFKA_PASSWORD_FILE") else {
+    from_file(principal, std::env::var_os("RECOUNT_KAFKA_PASSWORD_FILE"))
+}
+
+/// SCRAM client settings for `principal` from its password file, if one is given.
+pub fn from_file(
+    principal: &str,
+    path: Option<std::ffi::OsString>,
+) -> Result<Option<[(&'static str, String); 4]>, &'static str> {
+    let Some(path) = path else {
         return Ok(None);
     };
     let secret = std::fs::read_to_string(path).map_err(|_| "Cannot read Kafka credential file")?;

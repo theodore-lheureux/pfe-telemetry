@@ -261,6 +261,8 @@ jobs:
       - name: Native point fidelity, replay, poison, missing and expired checkpoints, fanout and sparse flush
         run: just --no-dotenv test-integration storage --release
       - name: Participant Kafka and ClickHouse replay
+        env:
+          RECOUNT_KAFKA_PASSWORD_FILE: ${{ env.RECOUNT_KAFKA_SECRETS_DIRECTORY }}/ingestion-api.password
         run: cargo test --locked --release -p recount-ingestion-api --test participants -- --ignored --exact --nocapture participant_facts_replay_through_native_clickhouse
       - name: Real HTTP reader, exact values, cancellation, capacity and SELECT-only grants
         run: just --no-dotenv test-integration telemetry
