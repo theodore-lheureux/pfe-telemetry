@@ -8,6 +8,7 @@ import shlex
 import subprocess
 import sys
 import tarfile
+import tempfile
 import time
 import tomllib
 import uuid
@@ -26,14 +27,18 @@ class RolloutError(Exception):
 
 
 def aws(service, operation, *arguments, payload=None):
-    result = subprocess.run(
-        ["aws", "--region", REGION, "--output", "json", "--no-cli-pager",
-         "--cli-connect-timeout", "10", "--cli-read-timeout", "15",
-         service, operation, *arguments],
-        input=json.dumps(payload) if payload is not None else "",
-        capture_output=True, text=True, check=False,
-    )
-    return result
+    command = ["aws", "--region", REGION, "--output", "json", "--no-cli-pager",
+               "--cli-connect-timeout", "10", "--cli-read-timeout", "15",
+               service, operation, *arguments]
+    if payload is None:
+        return subprocess.run(command, capture_output=True, text=True, check=False)
+    # The payload holds a signed URL, so it stays out of argv; the CLI reads a piped
+    # file:///dev/stdin as empty. NamedTemporaryFile is created with mode 0600.
+    with tempfile.NamedTemporaryFile("w", suffix=".json") as request:
+        json.dump(payload, request)
+        request.flush()
+        return subprocess.run([*command, "--cli-input-json", f"file://{request.name}"],
+                              capture_output=True, text=True, check=False)
 
 
 def checked(result, operation):
@@ -92,7 +97,7 @@ def run_on_host(name, instance_id, mode, arguments=(), version="", url=""):
     command = (f"{invocation} <<'RECOUNT_HOST_SCRIPT'\n"
                f"download_url={shlex.quote(url)}\n{HOST_SCRIPT.read_text()}\nRECOUNT_HOST_SCRIPT")
     response = json.loads(checked(aws(
-        "ssm", "send-command", "--cli-input-json", "file:///dev/stdin",
+        "ssm", "send-command",
         payload={
             "DocumentName": DOC,
             "InstanceIds": [instance_id],
