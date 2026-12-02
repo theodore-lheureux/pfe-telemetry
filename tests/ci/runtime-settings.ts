@@ -75,21 +75,22 @@ if (
 	throw new Error(
 		"Selected schema differs from the running image's pinned schema",
 	);
-/** Schema order is recent metrics, late metrics, then participants. */
+/** Schema order is dead letters, recent metrics, late metrics, then participants. */
 function schemaSettings(name: string) {
 	const matches = [
 		...schema.matchAll(
 			new RegExp(`^\\s*${name} = '([A-Za-z0-9_.-]+)',?$`, "gm"),
 		),
 	];
-	if (matches.length !== 3)
-		throw new Error(`Expected three pinned schema settings: ${name}`);
+	if (matches.length !== 4)
+		throw new Error(`Expected four pinned schema settings: ${name}`);
 	return matches.map((match) => match[1]);
 }
-const [nativeGroup] = schemaSettings("kafka_group_name");
-const [recentTopic, lateTopic, participantTopic] =
+const [, nativeGroup] = schemaSettings("kafka_group_name");
+const [deadLetterTopic, recentTopic, lateTopic, participantTopic] =
 	schemaSettings("kafka_topic_list");
 if (
+	deadLetterTopic !== topics.RECOUNT_DEAD_LETTER_TOPIC ||
 	recentTopic !== topics.RECOUNT_NORMALIZED_TOPIC ||
 	lateTopic !== topics.RECOUNT_LATE_TOPIC ||
 	participantTopic !== topics.RECOUNT_PARTICIPANT_TOPIC
