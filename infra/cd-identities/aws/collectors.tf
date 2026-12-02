@@ -10,12 +10,12 @@ variable "collectors_enrollment_parameter_name" {
 }
 
 variable "collectors_release_repository" {
-  description = "GitHub owner/repository allowed to assume the collectors release role via the existing GitHub OIDC provider."
+  description = "GitHub repository in the OIDC subject claim: owner/repository, or owner@id/repository@id when the repository uses immutable subject claims."
   type        = string
   default     = null
   validation {
-    condition     = var.collectors_release_repository == null || can(regex("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$", var.collectors_release_repository))
-    error_message = "Set the GitHub repository as owner/repository."
+    condition     = var.collectors_release_repository == null || can(regex("^[A-Za-z0-9_.-]+(@[0-9]+)?/[A-Za-z0-9_.-]+(@[0-9]+)?$", var.collectors_release_repository))
+    error_message = "Set the GitHub repository as owner/repository or owner@id/repository@id."
   }
 }
 

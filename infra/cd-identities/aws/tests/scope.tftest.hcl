@@ -19,7 +19,7 @@ run "collectors_are_region_tag_and_state_scoped" {
   command = plan
   variables {
     collectors_vpc_id             = "vpc-synthetic"
-    collectors_release_repository = "example/recount"
+    collectors_release_repository = "example@1/recount@2"
   }
   assert {
     condition     = jsondecode(aws_iam_role_policy.enrollment[0].policy).Statement[1].Effect == "Deny" && jsondecode(aws_iam_role_policy.enrollment[0].policy).Statement[1].NotResource == "arn:aws:ssm:us-east-2:123456789012:parameter/recount/collectors/enrollment"
@@ -37,7 +37,7 @@ run "collectors_are_region_tag_and_state_scoped" {
     condition = (
       jsondecode(aws_iam_role.collector_release[0].assume_role_policy).Statement[0].Condition.StringEquals == {
         "token.actions.githubusercontent.com:aud" = "sts.amazonaws.com"
-        "token.actions.githubusercontent.com:sub" = "repo:example/recount:environment:ingestion-deploy"
+        "token.actions.githubusercontent.com:sub" = "repo:example@1/recount@2:environment:ingestion-deploy"
       } &&
       length(jsondecode(aws_iam_role_policy.collector_release[0].policy).Statement) == 5 &&
       jsondecode(aws_iam_role_policy.collector_release[0].policy).Statement[1].Resource == "arn:aws:ssm:us-east-2::document/AWS-RunShellScript" &&

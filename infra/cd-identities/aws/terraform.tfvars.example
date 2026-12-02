@@ -1,3 +1,3 @@
 expected_account_id = "123456789012"
 state_bucket        = "existing-state-bucket"
-# collectors_release_repository = "owner/repository"
+# collectors_release_repository = "owner@123/repository@456" # as in the OIDC subject claim

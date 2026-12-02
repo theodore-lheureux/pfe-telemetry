@@ -113,8 +113,11 @@ states. See [collectors](../aws-collectors/README.md) for the endpoint/release g
 
 Before enabling release rollouts, reuse or register the AWS IAM OIDC provider
 `https://token.actions.githubusercontent.com` with audience `sts.amazonaws.com`.
-Set `collectors_release_repository` to the GitHub `owner/repository` in the
-private AWS bootstrap variables and apply the reviewed change. The resulting
+Set `collectors_release_repository` to the repository exactly as it appears in
+the GitHub OIDC subject claim, in the private AWS bootstrap variables, and apply
+the reviewed change. With immutable subject claims
+(`gh api repos/OWNER/REPO/actions/oidc/customization/sub`), that is
+`owner@owner-id/repository@repository-id`; otherwise `owner/repository`. The resulting
 `recount-collector-release` role trusts only the repository's `ingestion-deploy`
 environment. Keep its required reviewers, prevent self-review and restrict it
 to `main`. Set the existing `AWS_ACCOUNT_ID` secret in that environment; do not
