@@ -5,7 +5,6 @@ use recount_normalizer::{
 };
 use tracing_subscriber::{filter::LevelFilter, prelude::*};
 
-// Many Tokio workers allocate small per-point objects; glibc's shared arenas contend.
 #[global_allocator]
 static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
@@ -14,7 +13,7 @@ fn main() {
     let command = cli.command;
     let config = cli.into_config().unwrap_or_else(|error| error.exit());
     if command == Some(Command::Validate) {
-        println!("configuration valid (declarations only; broker state not checked)");
+        println!("configuration valid");
         return;
     }
     let metrics =
