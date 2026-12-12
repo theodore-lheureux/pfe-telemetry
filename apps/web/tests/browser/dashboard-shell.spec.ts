@@ -459,6 +459,8 @@ for (const locale of ["en", "fr"] as const) {
 		await chooseProject(page, second.name, locale);
 		await expectSelection(second.name);
 		await chooseProject(page, project.name, locale);
+		// Settings links carry the current route's project, so finish the switch first.
+		await expect(page).toHaveURL(new RegExp(project.id));
 		await openWorkspaceMenu(page, locale);
 		await page
 			.getByRole("menuitem", {
