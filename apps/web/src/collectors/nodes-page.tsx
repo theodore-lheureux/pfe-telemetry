@@ -1,6 +1,6 @@
 import { m } from "@recount/i18n/messages";
 import { useDebouncedCallback } from "@tanstack/react-pacer";
-import { useHydrated } from "@tanstack/react-router";
+import { Link, useHydrated } from "@tanstack/react-router";
 import {
 	type ColumnDef,
 	type OnChangeFn,
@@ -9,12 +9,13 @@ import {
 	tableFeatures,
 	useTable,
 } from "@tanstack/react-table";
-import { SearchIcon, ServerIcon } from "lucide-react";
+import { DownloadIcon, SearchIcon, ServerIcon } from "lucide-react";
 import { useRef, useState } from "react";
 import { DataTable } from "../components/data-table";
 import { AlertDialogActions } from "../components/dialog-actions";
 import { FormFeedback } from "../components/form-feedback";
 import { PageHeader } from "../components/page-header";
+import { settingsSearch } from "../components/settings-links";
 import { TimeDisplay } from "../components/time-display";
 import {
 	AlertDialog,
@@ -154,6 +155,19 @@ export function NodesPage({
 				icon={ServerIcon}
 				title={m.nodes()}
 				description={m.nodes_description()}
+				actions={
+					canManage && (
+						<Button asChild variant="outline">
+							<Link
+								to="/settings"
+								search={settingsSearch("collectors", reference)}
+							>
+								<DownloadIcon aria-hidden="true" />
+								{m.collector_install()}
+							</Link>
+						</Button>
+					)
+				}
 			/>
 			<div className="flex flex-wrap items-center gap-3">
 				<InputGroup className="w-full sm:max-w-xs">

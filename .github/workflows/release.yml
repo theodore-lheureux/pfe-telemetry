@@ -86,6 +86,8 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: bun --no-env-file install --frozen-lockfile --ignore-scripts
       - name: Build the web application
+        env:
+          VITE_RECOUNT_COLLECTOR_RELEASE: release-${{ env.RELEASE }}
         run: bun run --filter @recount/web build
       - name: Compile on the native Linux host
         run: |
@@ -100,6 +102,7 @@ jobs:
           docker run --rm --network none recount-ingestion-api:local --help
           docker run --rm --network none recount-normalizer:local --help
           bash infra/oracle-stack/deploy/package.sh "$ARCH" "$RELEASE"
+          ".state/artifacts/$ARCH/bin/recount-collector" --help
           tar -czf ".state/recount-collector-$ARCH.tar.gz" -C ".state/artifacts/$ARCH/bin" recount-collector
           (cd .state && sha256sum "recount-collector-$ARCH.tar.gz" > "recount-collector-$ARCH.tar.gz.sha256")
       - name: Attest final native runtime and collector archives
@@ -128,7 +131,9 @@ jobs:
           if-no-files-found: error
 
   deploy:
-    needs: build
+    # The web UI links to this run’s collector assets. Publish them before activating it.
+    needs: [build, publish]
+    if: needs.publish.outputs.tag != ''
     environment: ingestion-deploy
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -242,6 +247,8 @@ jobs:
   # Operator installs and demo VMs use published releases; this deploy uses run artifacts.
   publish:
     needs: build
+    outputs:
+      tag: ${{ steps.release.outputs.tag }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -258,6 +265,7 @@ jobs:
           merge-multiple: true
           path: assets
       - name: Publish only this run's build outputs
+        id: release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -274,8 +282,15 @@ jobs:
           fi
           cd assets
           sha256sum --check recount-*.sha256
+          for archive in recount-stack-*.tar; do
+            if [[ $(tar -xOf "$archive" ./release) != "$RELEASE" ]]; then
+              echo "::error::Build outputs are from another run attempt. Re-run all jobs to rebuild and publish a matching release."
+              exit 1
+            fi
+          done
           gh release create "release-$RELEASE" --target "$COMMIT" \
             --latest=false --prerelease \
             --title "Release $RELEASE" --notes "Native Linux arm64 and amd64 runtime bundles." \
             recount-stack-*.tar recount-stack-*.tar.sha256 \
             recount-collector-*.tar.gz recount-collector-*.tar.gz.sha256
+          echo "tag=release-$RELEASE" >> "$GITHUB_OUTPUT"

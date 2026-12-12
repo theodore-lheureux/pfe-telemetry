@@ -3,13 +3,20 @@ import { m } from "@recount/i18n/messages";
 import { getLocale } from "@recount/i18n/runtime";
 import { useHydrated } from "@tanstack/react-router";
 import { type ColumnDef, tableFeatures, useTable } from "@tanstack/react-table";
-import { BanIcon, CheckIcon, CopyIcon, PlusIcon } from "lucide-react";
+import {
+	BanIcon,
+	CheckIcon,
+	CopyIcon,
+	DownloadIcon,
+	PlusIcon,
+} from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import {
 	createEnrollmentKey,
 	revokeEnrollmentKey,
 } from "../../collectors/collector.functions";
+import { collectorDownloads } from "../../collectors/collector-downloads";
 import type {
 	EnrollmentKeySummary,
 	RevealedEnrollmentKey,
@@ -44,6 +51,56 @@ import { NativeSelect, NativeSelectOption } from "../ui/native-select";
 import { useMutationOwner } from "../use-mutation-owner";
 import { SettingsPageHeading } from "./settings-page-heading";
 import { SettingsSection } from "./settings-section";
+
+function CollectorDownloads() {
+	const downloads = collectorDownloads(
+		import.meta.env.VITE_RECOUNT_COLLECTOR_RELEASE,
+	);
+	return (
+		<SettingsSection
+			id="collector-downloads"
+			title={m.collector_download_title()}
+			description={m.collector_download_description()}
+		>
+			{downloads.assets.length > 0 ? (
+				<ul className="flex flex-wrap gap-x-6 gap-y-3">
+					{downloads.assets.map(({ arch, archive, checksum }) => (
+						<li key={arch} className="flex flex-wrap items-center gap-2">
+							<Button asChild variant="outline">
+								<a href={archive}>
+									<DownloadIcon aria-hidden="true" />
+									{m.collector_download_linux({ architecture: arch })}
+								</a>
+							</Button>
+							<Button asChild variant="link">
+								<a
+									href={checksum}
+									aria-label={m.collector_download_checksum({
+										architecture: arch,
+									})}
+								>
+									SHA-256
+								</a>
+							</Button>
+						</li>
+					))}
+				</ul>
+			) : (
+				<p>
+					<Button asChild variant="outline">
+						<a href={downloads.releases}>{m.collector_download_releases()}</a>
+					</Button>
+				</p>
+			)}
+			<a
+				className="self-start text-sm text-primary underline underline-offset-4"
+				href={downloads.setup}
+			>
+				{m.collector_download_instructions()}
+			</a>
+		</SettingsSection>
+	);
+}
 
 type Confirmation = { kind: "revoke-key"; key: EnrollmentKeySummary };
 
@@ -119,6 +176,7 @@ export function CollectorsSettings({
 	return (
 		<div className="flex flex-col gap-8">
 			<SettingsPageHeading description={m.collectors_description()} />
+			<CollectorDownloads />
 			<SettingsSection
 				id="enrollment-keys"
 				title={m.enrollment_keys()}

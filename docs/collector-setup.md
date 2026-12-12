@@ -2,6 +2,18 @@
 
 Collectors enroll themselves into a project with an enrollment key; [collector enrollment](collector-enrollment.md) explains the mechanism. Effective project admins manage enrollment keys at **Project settings → Collectors**. Nodes are listed under **Data → Nodes** in the project navigation, where every project role can search them and effective project admins revoke or delete them. Organization owners and admins have effective project admin access; project readers cannot see the enrollment keys.
 
+## Download the Linux collector
+
+In **Data → Nodes**, choose **Install collector** to open **Project settings → Collectors**. Download the archive and SHA-256 file for `amd64` (`x86_64`) or `arm64` (`aarch64`). Run `uname -m` on the node if you are unsure. If the web build does not specify a release, choose an archive from GitHub Releases that matches your server build.
+
+From the directory containing both downloads, verify the archive before extracting it. For example, on an `amd64` node:
+
+```sh
+sha256sum -c recount-collector-amd64.tar.gz.sha256
+tar -xzf recount-collector-amd64.tar.gz
+sudo install -m 0755 recount-collector /usr/local/bin/recount-collector
+```
+
 ## Create an enrollment key
 
 1. Choose **Create enrollment key**.

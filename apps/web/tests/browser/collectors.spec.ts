@@ -38,6 +38,34 @@ test("admins create enrollment keys and manage the nodes that enroll with them",
 				projectId: project.id,
 			}),
 	);
+	await expect(
+		page.getByRole("heading", { name: "Download the collector" }),
+	).toBeVisible();
+	await expect(
+		page.getByRole("link", { name: "Collector setup instructions" }),
+	).toHaveAttribute("href", /github\.com\/.*\/docs\/collector-setup\.md$/);
+	const releaseTag = process.env.VITE_RECOUNT_COLLECTOR_RELEASE;
+	if (releaseTag) {
+		for (const arch of ["amd64", "arm64"]) {
+			const archive = `https://github.com/theodore-lheureux/pfe-telemetry/releases/download/${releaseTag}/recount-collector-${arch}.tar.gz`;
+			await expect(
+				page.getByRole("link", { name: `Linux ${arch}`, exact: true }),
+			).toHaveAttribute("href", archive);
+			await expect(
+				page.getByRole("link", {
+					name: `SHA-256 checksum for Linux ${arch}`,
+					exact: true,
+				}),
+			).toHaveAttribute("href", `${archive}.sha256`);
+		}
+	} else {
+		await expect(
+			page.getByRole("link", { name: "Browse GitHub releases" }),
+		).toHaveAttribute(
+			"href",
+			"https://github.com/theodore-lheureux/pfe-telemetry/releases",
+		);
+	}
 	await page
 		.getByRole("button", { name: "Create enrollment key", exact: true })
 		.click();
@@ -99,6 +127,9 @@ test("admins create enrollment keys and manage the nodes that enroll with them",
 	await expect(page).toHaveURL(
 		`${workspace.origin}/organizations/${organization.id}/projects/${project.id}/nodes`,
 	);
+	await expect(
+		page.getByRole("link", { name: "Install collector" }),
+	).toHaveAttribute("href", /\/settings\?/);
 	const table = page.getByRole("table", { name: "Nodes", exact: true });
 	await expect(table.getByText("web-01", { exact: true })).toBeVisible();
 	await expect(table.getByText("db-01", { exact: true })).toBeVisible();
