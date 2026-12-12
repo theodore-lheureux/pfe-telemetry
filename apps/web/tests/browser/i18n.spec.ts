@@ -388,6 +388,8 @@ for (const locale of ["en", "fr"] as const) {
 			await expect(
 				page.getByText(text(m.project_grant_saved), { exact: true }),
 			).toBeVisible();
+			// The closing add dialog focuses the heading once its exit animation ends.
+			await expect(page.getByRole("dialog")).toBeHidden();
 			const grant = page.getByLabel(
 				m.project_role_for({ email: "collaborator@example.invalid" }, options),
 				{ exact: true },

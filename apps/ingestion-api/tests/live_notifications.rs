@@ -14,7 +14,7 @@ use recount_telemetry_schema::{
     metrics::{Gauge, Metric, NumberDataPoint, ResourceMetrics, ScopeMetrics, metric},
     wire::{LiveNotification, RawRecord, SecurityScope},
 };
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
 
 #[tokio::test]
@@ -81,7 +81,11 @@ async fn notifications_reference_confirmed_raw_records_and_live_failure_cannot_r
             source_id: "source".into(),
         }),
         record_id: Uuid::now_v7().to_string(),
-        received_unix_nano: 1794300000000000000,
+        // The record timestamp; a fixed past time would expire under CI's retention checks.
+        received_unix_nano: SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos() as u64,
         otlp_request: body.encode_to_vec(),
         ..Default::default()
     };
