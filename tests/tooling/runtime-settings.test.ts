@@ -29,7 +29,7 @@ const args = process.argv.slice(2);
 const project = "${project}";
 if (args[0] === "compose" && args.includes("ps")) console.log((args.at(-1) === "kafka" ? "b" : "a").repeat(64));
 else if (args[0] === "compose" && args.includes("config")) console.log(JSON.stringify({ services: {
-  "kafka-topics": { environment: { RECOUNT_RAW_TOPIC: "allocated.raw", RECOUNT_NORMALIZED_TOPIC: "allocated.normalized", RECOUNT_LATE_TOPIC: "allocated.late", RECOUNT_RAW_PARTITIONS: "7", RECOUNT_NORMALIZED_PARTITIONS: "11", RECOUNT_PARTICIPANT_TOPIC: "allocated.participants", RECOUNT_PARTICIPANT_PARTITIONS: "5" } },
+  "kafka-topics": { environment: { RECOUNT_RAW_TOPIC: "allocated.raw", RECOUNT_DEAD_LETTER_TOPIC: "allocated.dead-letter", RECOUNT_NORMALIZED_TOPIC: "allocated.normalized", RECOUNT_LATE_TOPIC: "allocated.late", RECOUNT_RAW_PARTITIONS: "7", RECOUNT_NORMALIZED_PARTITIONS: "11", RECOUNT_PARTICIPANT_TOPIC: "allocated.participants", RECOUNT_PARTICIPANT_PARTITIONS: "5" } },
   clickhouse: { volumes: [{ type: "bind", source: process.env.MOCK_SCHEMA, target: "/etc/recount-schema" }] }
 }}));
 else if (args[0] === "inspect") {
@@ -48,6 +48,7 @@ else throw new Error("Unexpected Docker operation: " + args.join(" "));
 			"selected",
 			"foreign",
 			"mismatch",
+			"dead-letter-mismatch",
 			"late-mismatch",
 			"participant-mismatch",
 			"group-tampered",
@@ -56,13 +57,17 @@ else throw new Error("Unexpected Docker operation: " + args.join(" "));
 			writeFileSync(output, "");
 			const topic =
 				scenario === "mismatch" ? "foreign.normalized" : "allocated.normalized";
+			const deadLetterTopic =
+				scenario === "dead-letter-mismatch"
+					? "foreign.dead-letter"
+					: "allocated.dead-letter";
 			const lateTopic =
 				scenario === "late-mismatch" ? "foreign.late" : "allocated.late";
 			const participantTopic =
 				scenario === "participant-mismatch"
 					? "foreign.participants"
 					: "allocated.participants";
-			const pinnedSchema = `    kafka_topic_list = '${topic}',\n    kafka_group_name = 'allocated.native',\n    kafka_topic_list = '${lateTopic}',\n    kafka_group_name = 'allocated.late-native',\n    kafka_topic_list = '${participantTopic}',\n    kafka_group_name = 'allocated.participants-native',\n`;
+			const pinnedSchema = `    kafka_topic_list = '${deadLetterTopic}',\n    kafka_group_name = 'allocated.dead-letter-native',\n    kafka_topic_list = '${topic}',\n    kafka_group_name = 'allocated.native',\n    kafka_topic_list = '${lateTopic}',\n    kafka_group_name = 'allocated.late-native',\n    kafka_topic_list = '${participantTopic}',\n    kafka_group_name = 'allocated.participants-native',\n`;
 			const mountedSchema =
 				scenario === "group-tampered"
 					? pinnedSchema.replace("allocated.native", "foreign.native")

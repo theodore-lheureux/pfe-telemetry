@@ -219,7 +219,7 @@ test.skipIf(!enabled)(
 				(g) =>
 					!existing.has(g.groupId) &&
 					g.groupId.startsWith(
-						`recount-live-${createHash("sha256").update(topic).digest("hex").slice(0, 12)}-`,
+						`recount-reader-${createHash("sha256").update(topic).digest("hex").slice(0, 12)}-`,
 					),
 			);
 			expect(groups).toHaveLength(1);

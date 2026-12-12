@@ -1201,6 +1201,9 @@ async fn invalid_initialized_image_start_cannot_change_files_or_acknowledge_pend
         "64",
         "--cap-drop",
         "ALL",
+        // Root reads ClickHouse's owner-only metadata like the configured service does.
+        "--cap-add",
+        "DAC_READ_SEARCH",
         "--security-opt",
         "no-new-privileges",
         "--volumes-from",
