@@ -480,7 +480,8 @@ async function createWorkspace(
 					...environment,
 					NODE_ENV: bundle ? "production" : "development",
 					DATABASE_URL: url.toString(),
-					NITRO_HOST: "127.0.0.1",
+					// Packaged collectors in Linux containers reach the app through the host gateway.
+					NITRO_HOST: process.env.RECOUNT_BROWSER_HOST ?? "127.0.0.1",
 					NITRO_PORT: String(port),
 					BETTER_AUTH_URL: origin,
 					BETTER_AUTH_SECRET: secret,

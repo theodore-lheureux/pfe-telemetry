@@ -283,6 +283,8 @@ jobs:
       - name: Owned unclean restart, checkpoint replay and invalid initialized startup
         run: just --no-dotenv test-recovery --release
       - name: Packaged Linux collectors through API, normalizer, storage and authorized English/French browser
+        env:
+          RECOUNT_BROWSER_HOST: 0.0.0.0
         run: just --no-dotenv test-integration pipeline
       - name: Require the stopped producer pipeline to leave no pending native input
         timeout-minutes: 2

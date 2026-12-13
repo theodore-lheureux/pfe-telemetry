@@ -236,6 +236,10 @@ test("real Linux collector to Kafka/ClickHouse to authorized English/French exec
 				databaseNetwork !== network
 					? ["--network", databaseNetwork]
 					: []),
+				// Docker Desktop defines this name itself; Linux engines need the mapping.
+				...(component === "collector"
+					? ["--add-host=host.docker.internal:host-gateway"]
+					: []),
 				"--cpus=0.5",
 				"--memory=384m",
 				"--memory-swap=384m",
@@ -955,10 +959,16 @@ test("real Linux collector to Kafka/ClickHouse to authorized English/French exec
 				}),
 				contentType: "application/json",
 			});
-			await testInfo.attach("pipeline-output", {
-				body: [...componentOutput.entries()]
+			// A file attachment survives in the uploaded results; reporters truncate inline bodies.
+			const output = testInfo.outputPath("pipeline-output.txt");
+			await writeFile(
+				output,
+				[...componentOutput.entries()]
 					.map(([name, output]) => `${name}\n${sanitize(output)}`)
 					.join("\n"),
+			);
+			await testInfo.attach("pipeline-output", {
+				path: output,
 				contentType: "text/plain",
 			});
 		} finally {
