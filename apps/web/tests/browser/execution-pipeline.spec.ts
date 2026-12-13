@@ -135,7 +135,14 @@ test("real Linux collector to Kafka/ClickHouse to authorized English/French exec
 			"RECOUNT_PIPELINE_NORMALIZED_PARTITIONS",
 		),
 		RECOUNT_NORMALIZER_GROUP: group,
+		RECOUNT_KAFKA_PASSWORD_FILE: "/run/recount-kafka/password",
 	};
+	const kafkaSecrets = required("RECOUNT_KAFKA_SECRETS_DIRECTORY");
+	// Each service authenticates as its own SCRAM principal.
+	const kafkaPassword = (principal: string) => [
+		"--mount",
+		`type=bind,src=${kafkaSecrets}/${principal}.password,dst=/run/recount-kafka/password,readonly`,
+	];
 	const collectorBounds = [
 		"--interval-ms",
 		"500",
@@ -524,13 +531,25 @@ test("real Linux collector to Kafka/ClickHouse to authorized English/French exec
 		rememberSecret(databaseUrl.password);
 		rememberSecret(databaseUrl.toString());
 		const startedAt = new Date(Date.now() - 1000);
-		const normalizer = start("normalizer", [], [], "normalizer", kafka);
-		const ingestion = start("ingestion-api", [], [], "ingestion-api", {
-			...kafka,
-			RECOUNT_INGESTION_ADDR: "0.0.0.0:4317",
-			RECOUNT_INGESTION_DATABASE_URL: databaseUrl.toString(),
-			RECOUNT_INGESTION_COLLECTOR_PUBLIC_KEYS: workspace.collectorPublicKey,
-		});
+		const normalizer = start(
+			"normalizer",
+			[],
+			kafkaPassword("normalizer"),
+			"normalizer",
+			kafka,
+		);
+		const ingestion = start(
+			"ingestion-api",
+			[],
+			kafkaPassword("ingestion-api"),
+			"ingestion-api",
+			{
+				...kafka,
+				RECOUNT_INGESTION_ADDR: "0.0.0.0:4317",
+				RECOUNT_INGESTION_DATABASE_URL: databaseUrl.toString(),
+				RECOUNT_INGESTION_COLLECTOR_PUBLIC_KEYS: workspace.collectorPublicKey,
+			},
+		);
 		const collector = start(
 			"collector",
 			[
