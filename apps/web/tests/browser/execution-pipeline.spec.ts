@@ -346,6 +346,9 @@ test("real Linux collector to Kafka/ClickHouse to authorized English/French exec
 					`/opt/kafka/bin/${tool}.sh`,
 					"--bootstrap-server",
 					bootstrapAddress,
+					// The broker accepts only SCRAM clients; its health check uses the same file.
+					"--command-config",
+					"/run/recount-kafka/broker.properties",
 					...args,
 				],
 				{ encoding: "utf8", timeout: 10000 },
