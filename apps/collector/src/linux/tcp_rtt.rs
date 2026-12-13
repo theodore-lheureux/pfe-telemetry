@@ -340,7 +340,11 @@ mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
         let (peer, _) = listener.accept().unwrap();
-        let result = sweep(&AtomicBool::new(false));
+        // Parallel tests change the socket table, which interrupts a dump.
+        let result = (0..20)
+            .map(|_| sweep(&AtomicBool::new(false)))
+            .find(|result| !matches!(result, Err(ReadStatus::Unavailable)))
+            .expect("every sweep was interrupted");
         assert!(result.unwrap().count() > 0);
         drop((client, peer));
     }
