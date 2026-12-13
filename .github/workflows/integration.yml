@@ -289,11 +289,13 @@ jobs:
       - name: Require the stopped producer pipeline to leave no pending native input
         timeout-minutes: 2
         run: |
+          # The broker accepts only SCRAM clients. A partition that never received
+          # records has no committed offset, so its lag is "-" with a zero log end.
           drained=false
           for attempt in {1..20}; do
             echo "Checking owned native consumer drain ($attempt/20)"
-            offsets=$(docker compose exec -T kafka /opt/kafka/bin/kafka-consumer-groups.sh --bootstrap-server kafka:9092 --group "$RECOUNT_PIPELINE_NATIVE_GROUP" --describe)
-            if awk -v group="$RECOUNT_PIPELINE_NATIVE_GROUP" -v topic="$RECOUNT_PIPELINE_NORMALIZED_TOPIC" -v partitions="$RECOUNT_PIPELINE_NORMALIZED_PARTITIONS" '$1==group && $2==topic {count++; if ($6!="0") bad=1} END {exit !(count==partitions && !bad)}' <<< "$offsets"; then
+            offsets=$(docker compose exec -T kafka /opt/kafka/bin/kafka-consumer-groups.sh --bootstrap-server kafka:9092 --command-config /run/recount-kafka/broker.properties --group "$RECOUNT_PIPELINE_NATIVE_GROUP" --describe)
+            if awk -v group="$RECOUNT_PIPELINE_NATIVE_GROUP" -v topic="$RECOUNT_PIPELINE_NORMALIZED_TOPIC" -v partitions="$RECOUNT_PIPELINE_NORMALIZED_PARTITIONS" '$1==group && $2==topic {count++; if ($6!="0" && !($6=="-" && $5=="0")) bad=1} END {exit !(count==partitions && !bad)}' <<< "$offsets"; then
               drained=true
               break
             fi
