@@ -56,6 +56,8 @@ test("real Linux collector to Kafka/ClickHouse to authorized English/French exec
 	const network = required("RECOUNT_PIPELINE_NETWORK");
 	const databaseNetwork = required("RECOUNT_PIPELINE_DATABASE_NETWORK");
 	const composeProject = required("RECOUNT_PIPELINE_COMPOSE_PROJECT");
+	// The stack's networks are internal; collectors also need the web application on the host.
+	const collectorNetwork = `recount-pipeline-${suffix}`;
 	if (
 		![network, databaseNetwork, composeProject].every((value) =>
 			/^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(value),
@@ -230,7 +232,10 @@ test("real Linux collector to Kafka/ClickHouse to authorized English/French exec
 				"--name",
 				name,
 				"--network",
-				network,
+				component === "collector" ? collectorNetwork : network,
+				...(component === "ingestion-api"
+					? ["--network", collectorNetwork]
+					: []),
 				...(component === "ingestion-api" &&
 				databaseNetwork &&
 				databaseNetwork !== network
@@ -535,6 +540,15 @@ test("real Linux collector to Kafka/ClickHouse to authorized English/French exec
 		rememberSecret(databaseUrl.password);
 		rememberSecret(databaseUrl.toString());
 		const startedAt = new Date(Date.now() - 1000);
+		const created = spawnSync(
+			"docker",
+			["network", "create", collectorNetwork],
+			{ stdio: ["ignore", "ignore", "pipe"], timeout: 15000 },
+		);
+		if (created.status !== 0)
+			throw new Error(
+				`Could not create the collector network: ${created.stderr}`,
+			);
 		const normalizer = start(
 			"normalizer",
 			[],
@@ -977,6 +991,10 @@ test("real Linux collector to Kafka/ClickHouse to authorized English/French exec
 					stdio: "ignore",
 					timeout: 15000,
 				});
+			spawnSync("docker", ["network", "rm", collectorNetwork], {
+				stdio: "ignore",
+				timeout: 15000,
+			});
 			for (const child of children) child.unref();
 			if (roleCreated)
 				await workspace.database.pool
