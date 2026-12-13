@@ -387,7 +387,11 @@ test("real Linux collector to Kafka/ClickHouse to authorized English/French exec
 							.split("\n")
 							.map((line) => line.trim().split(/\s+/))
 							.filter(([name, source]) => name === consumer && source === topic)
-							.map((fields) => `${fields[2]}:${fields[3]}`)
+							// A group commits nothing on a partition that never received records.
+							.map(
+								(fields) =>
+									`${fields[2]}:${fields[3] === "-" ? "0" : fields[3]}`,
+							)
 							.sort(),
 					{ timeout: 30000, intervals: [1000] },
 				)
