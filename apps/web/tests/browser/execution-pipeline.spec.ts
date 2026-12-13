@@ -215,6 +215,7 @@ test("real Linux collector to Kafka/ClickHouse to authorized English/French exec
 		if (/hydration|did not match/i.test(message.text()))
 			errors.push(sanitize(message.text()));
 	});
+	const hostUser = `${process.getuid?.() ?? 0}:${process.getgid?.() ?? 0}`;
 	function start(
 		component: string,
 		args: string[],
@@ -250,10 +251,12 @@ test("real Linux collector to Kafka/ClickHouse to authorized English/French exec
 				"--memory-swap=384m",
 				"--read-only",
 				"--cap-drop=ALL",
+				// Execution discovery requires a root collector, like the installed service.
+				...(component === "collector" ? ["--cap-add=DAC_OVERRIDE"] : []),
 				"--security-opt=no-new-privileges",
 				"--pids-limit=128",
 				"--user",
-				`${process.getuid?.() ?? 0}:${process.getgid?.() ?? 0}`,
+				component === "collector" ? "0:0" : hostUser,
 				...mounts,
 				// Name-only flags keep the authority URL out of process arguments.
 				...Object.keys(environment).flatMap((key) => ["--env", key]),
@@ -1002,6 +1005,29 @@ test("real Linux collector to Kafka/ClickHouse to authorized English/French exec
 						`REASSIGN OWNED BY ${role} TO CURRENT_USER; DROP OWNED BY ${role}; DROP ROLE IF EXISTS ${role}`,
 					)
 					.catch(() => {});
+			// Return files the root collectors wrote so the test can delete its directory.
+			const collectorImage = imageIds.get("collector");
+			if (collectorImage)
+				spawnSync(
+					"docker",
+					[
+						"run",
+						"--rm",
+						"--network=none",
+						"--cap-drop=ALL",
+						"--cap-add=CHOWN",
+						"--cap-add=DAC_READ_SEARCH",
+						"--user=0:0",
+						"--mount",
+						`type=bind,src=${hostDirectory},dst=/test`,
+						"--entrypoint=chown",
+						collectorImage,
+						"-R",
+						hostUser,
+						"/test",
+					],
+					{ stdio: "ignore", timeout: 30000 },
+				);
 			await rm(directory, { recursive: true, force: true });
 		}
 	}
