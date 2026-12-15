@@ -148,7 +148,7 @@
         inventory_id: "{{ semaphore_ids.inventory | int }}"
         environment_id: "{{ semaphore_ids.environment | int }}"
         environment_ids: ["{{ semaphore_ids.environment | int }}"]
-        arguments: "{{ (['--forks', '20'] if semaphore_template.action == 'create' and semaphore_template.kind | default('') == 'cpu' else []) | to_json }}"
+        arguments: "[]"
         allow_override_args_in_task: false
         allow_override_branch_in_task: false
         allow_parallel_tasks: false
