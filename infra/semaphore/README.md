@@ -7,31 +7,23 @@ project re-enrollment. Permanent Oracle/AWS deployment workflows are unchanged.
 
 ## Create collectors
 
-1. At [Recount](https://app.recount.cloud/), create/select a project and create an
-   enrollment key under Collectors. Copy the project UUID from its URL.
-2. As the Semaphore project administrator, create a native **Variable Group**.
-   Set its environment variables to
-   `{"DEMO_PROJECT":"lab","DEMO_PROJECT_ID":"<project UUID>"}`.
-   Use a lowercase label of at most 24 letters, digits or hyphens.
-3. Add **DEMO_ENROLLMENT_KEY** as a native **secret environment variable**.
-   Do not use ordinary JSON variables, plain environment variables, surveys or
-   CLI arguments for the key. Native secrets are encrypted in SQLite.
-4. Clone **Create CPU collectors**, **Create GPU collectors**, **Configure
-   collectors** or **Move collectors**, name the copy after the project and select
-   only that project's group. Release 2.20.23 selects groups in the template
-   editor, not the Run dialog.
-5. Run the template with bounded count/TTL, preset and explicit cost confirmation.
-   Leave the lab ID blank to generate a unique ID, or enter a new one.
-   Copy the ID from the task output for later operations.
-   Use **List collectors** and **Destroy lab** for existing labs.
+Run workflows from the Recount [developer toolbar](../../docs/developer-toolbar.md)
+in the target project. For each task it supplies the project UUID, the lab ID and,
+for Create, Configure and Move, a short-lived enrollment key issued for that
+project. Every template uses the shared empty variable group; do not add
+per-project groups or template copies.
+
+A task run directly in Semaphore needs the same survey inputs: `DEMO_PROJECT_ID`,
+`DEMO_LAB` and, for enrollment, a `recount_enroll_*` key from the project's
+Collectors page. Labs created this way are not recorded in Recount, so the toolbar
+cannot operate on them.
 
 Synthetic loads are separate explicit workflows, not Create/Configure switches:
 **Start distributed CPU load**, **Start GPU load**, **Load status and results**
-and **Stop synthetic load**. Select the lab's project group and follow the
+and **Stop synthetic load**. Run them from the lab's project and follow the
 [profile, duration and resource limits](../demo/README.md#synthetic-loads).
 
-Any number of Recount projects may have groups/template copies. No host project
-map, Recount administrator password, database credential or project-creation API
+No host project map, Recount administrator password, database credential or project-creation API
 key is supplied to the runner. Keys reach Ansible only; OpenTofu subprocesses
 explicitly remove the enrollment variable and use public-only input files.
 

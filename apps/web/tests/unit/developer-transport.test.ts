@@ -34,8 +34,8 @@ const routes: Record<string, unknown> = {
 		id: 9,
 		project_id: 7,
 		json: "{}",
-		env: JSON.stringify({ DEMO_PROJECT_ID: projectId, DEMO_PROJECT: "test" }),
-		secrets: [{ name: "DEMO_ENROLLMENT_KEY", type: "env" }],
+		env: "{}",
+		secrets: [],
 	},
 	"/api/project/7/tasks/last": [
 		{

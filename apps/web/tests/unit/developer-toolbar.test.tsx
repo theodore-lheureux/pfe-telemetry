@@ -3,7 +3,6 @@ import { paraglideMiddleware } from "@recount/i18n/server";
 import { renderToStaticMarkup } from "react-dom/server";
 import { withActor } from "../../src/auth/actor.server";
 import {
-	configuredLabGrant,
 	isDeveloper,
 	semaphoreConfiguration,
 } from "../../src/developer/config.server";
@@ -52,13 +51,8 @@ const group = {
 	id: 9,
 	project_id: 7,
 	json: "{}",
-	env: JSON.stringify({
-		DEMO_PROJECT_ID: reference.projectId,
-		DEMO_PROJECT: "test",
-	}),
-	secrets: [
-		{ name: "DEMO_ENROLLMENT_KEY", type: "env", secret: "never-return-this" },
-	],
+	env: "{}",
+	secrets: [],
 };
 const task = {
 	id: 20,
@@ -75,6 +69,7 @@ const task = {
 		"create-cpu",
 	),
 };
+const scope = { DEMO_PROJECT_ID: reference.projectId };
 function input(overrides = {}) {
 	return parseWorkflow({
 		...reference,
@@ -121,21 +116,41 @@ function upstream(overrides: Record<string, unknown> = {}) {
 }
 const database = {} as Parameters<DeveloperDependencies["authorize"]>[0];
 const actor = { id: "theodore-id" };
+const enrollmentKey = `recount_enroll_${reference.projectId}_${"k".repeat(43)}`;
+type Labs = DeveloperDependencies["labs"];
 function operations(
 	connector: Semaphore,
-	changes: Partial<DeveloperDependencies> = {},
+	{
+		labs: labChanges,
+		...changes
+	}: Partial<Omit<DeveloperDependencies, "labs">> & {
+		labs?: Partial<Labs>;
+	} = {},
 ) {
 	const authorizations: unknown[] = [];
+	const claims: unknown[] = [];
+	const transfers: unknown[] = [];
 	const api = developerOperations({
 		allowed: (id) => id === actor.id,
 		authorize: async (_db, _actor, ref, permission) => {
 			authorizations.push({ ...ref, permission });
 		},
 		connector: () => connector,
-		labGrant: () => ({ ...reference, fleet: "aws-cpu" }),
+		labs: {
+			generate: () => "demo-generated",
+			owner: async () => reference,
+			claim: async (_db, ref, lab, fleet) => {
+				claims.push({ ...ref, lab, fleet });
+			},
+			transfer: async (_db, lab, fleet, ref) => {
+				transfers.push({ ...ref, lab, fleet });
+			},
+			key: async () => enrollmentKey,
+			...labChanges,
+		},
 		...changes,
 	});
-	return { api, authorizations };
+	return { api, authorizations, claims, transfers };
 }
 
 describe("developer boundary", () => {
@@ -157,11 +172,6 @@ describe("developer boundary", () => {
 				RECOUNT_SEMAPHORE_URL: "http://unsafe.invalid",
 				RECOUNT_SEMAPHORE_PROJECT_ID: "7",
 				RECOUNT_SEMAPHORE_TOKEN: "x",
-			}),
-		).toBeNull();
-		expect(
-			configuredLabGrant("demo-test", {
-				RECOUNT_DEVELOPER_LAB_GRANTS: "invalid",
 			}),
 		).toBeNull();
 	});
@@ -221,19 +231,22 @@ describe("developer boundary", () => {
 			expect(calls).toHaveLength(0);
 		}
 	});
-	test("existing lab operations require a server grant and source authorization", async () => {
+	test("existing lab operations require a recorded lab and source authorization", async () => {
 		const { connector, calls } = upstream();
-		const { api } = operations(connector, { labGrant: () => null });
+		const { api } = operations(connector, {
+			labs: { owner: async () => null },
+		});
 		await expect(
 			api.run(database, actor, input({ action: "destroy", lab: "demo-test" })),
-		).rejects.toMatchObject({ code: "FORBIDDEN" });
+		).rejects.toMatchObject({ code: "NOT_FOUND" });
 		expect(calls).toHaveLength(0);
 		const moved = operations(connector, {
-			labGrant: () => ({
-				organizationId: "source",
-				projectId: otherProject,
-				fleet: "aws-cpu",
-			}),
+			labs: {
+				owner: async () => ({
+					organizationId: "source",
+					projectId: otherProject,
+				}),
+			},
 			authorize: async (_db, _actor, ref) => {
 				if (ref.organizationId === "source")
 					throw new OperationError("NOT_FOUND", "Project not found");
@@ -248,19 +261,64 @@ describe("developer boundary", () => {
 		).rejects.toMatchObject({ code: "NOT_FOUND" });
 		expect(calls).toHaveLength(0);
 	});
-	test("all load operations reject missing or cross-project lab grants before upstream calls", async () => {
+	test("creation from any project claims a generated lab and passes that project with a fresh key", async () => {
+		const { connector, calls } = upstream();
+		const { api, claims } = operations(connector);
+		expect(await api.run(database, actor, input())).toEqual({ id: 20 });
+		expect(claims).toEqual([
+			{ ...reference, lab: "demo-generated", fleet: "aws-cpu" },
+		]);
+		const post = calls.find((call) => call.init?.method === "POST");
+		const values = JSON.parse(JSON.parse(String(post?.init?.body)).environment);
+		expect(values).toMatchObject({
+			DEMO_LAB: "demo-generated",
+			DEMO_PROJECT_ID: reference.projectId,
+			DEMO_ENROLLMENT_KEY: enrollmentKey,
+		});
+	});
+	test("a lab owned by another project cannot be created again", async () => {
+		const { connector, calls } = upstream();
+		const { api } = operations(connector, {
+			labs: {
+				claim: async () => {
+					throw new OperationError(
+						"FORBIDDEN",
+						"Lab belongs to another project",
+					);
+				},
+			},
+		});
+		await expect(
+			api.run(database, actor, input({ lab: "demo-taken" })),
+		).rejects.toMatchObject({ code: "FORBIDDEN" });
+		expect(calls.some((call) => call.init?.method === "POST")).toBe(false);
+	});
+	test("moving authorizes the source project and transfers the lab to the destination", async () => {
+		const source = { organizationId: "source", projectId: otherProject };
+		const { connector } = upstream({
+			templates: [{ ...template, playbook: playbooks.move }],
+		});
+		const { api, authorizations, transfers } = operations(connector, {
+			labs: { owner: async () => source },
+		});
+		await api.run(database, actor, input({ action: "move", lab: "demo-test" }));
+		expect(authorizations).toContainEqual({ ...source, permission: "admin" });
+		expect(transfers).toEqual([
+			{ ...reference, lab: "demo-test", fleet: "aws-cpu" },
+		]);
+	});
+	test("all load operations reject missing or cross-project labs before upstream calls", async () => {
 		for (const action of [
 			"load-cpu",
 			"load-gpu",
 			"load-status",
 			"stop-load",
 		] as const) {
-			for (const grant of [
-				null,
-				{ ...reference, projectId: otherProject, fleet: "aws-cpu" as const },
-			]) {
+			for (const owner of [null, { ...reference, projectId: otherProject }]) {
 				const { connector, calls } = upstream();
-				const { api } = operations(connector, { labGrant: () => grant });
+				const { api } = operations(connector, {
+					labs: { owner: async () => owner },
+				});
 				await expect(
 					api.run(database, actor, input({ action, lab: "demo-load" })),
 				).rejects.toMatchObject({ code: "NOT_FOUND" });
@@ -462,13 +520,9 @@ describe("pinned Semaphore API connector", () => {
 			current.slice(1),
 			[...current, current[0]],
 			current.map((item) =>
-				item.name === "DEMO_LAB" ? { ...item, required: true } : item,
+				item.name === "DEMO_LAB" ? { ...item, required: false } : item,
 			),
-			current.map((item) =>
-				item.name === "DEMO_LAB"
-					? { ...item, default_value: "fallback-lab" }
-					: item,
-			),
+			current.filter((item) => item.name !== "DEMO_ENROLLMENT_KEY"),
 			current.map((item) =>
 				item.name === "DEMO_COUNT" ? { ...item, target: "" } : item,
 			),
@@ -477,21 +531,18 @@ describe("pinned Semaphore API connector", () => {
 					? { ...item, values: [{ value: "arbitrary-instance" }] }
 					: item,
 			),
-			[
-				...current,
-				{ name: "DEMO_PROJECT_ID", target: "env", default_value: otherProject },
-			],
+			current.filter((item) => item.name !== "DEMO_PROJECT_ID"),
 		]) {
 			const { connector, calls } = upstream({
 				templates: [{ ...template, survey_vars }],
 			});
-			await expect(connector.run(input())).rejects.toMatchObject({
+			await expect(connector.run(input(), scope)).rejects.toMatchObject({
 				code: "UNAVAILABLE",
 			});
 			expect(calls.some((call) => call.init?.method === "POST")).toBe(false);
 		}
 	});
-	test("List never fetches fleet-wide output even when its template is project-bound; Destroy still requires a lab grant", async () => {
+	test("List never fetches fleet-wide output; Destroy still requires a recorded lab", async () => {
 		const environment = "{}";
 		const listed = {
 			...task,
@@ -514,24 +565,21 @@ describe("pinned Semaphore API connector", () => {
 		]);
 		expect(await connector.output(reference.projectId, 20)).toBe("");
 		expect(calls.some((call) => call.path.endsWith("/output"))).toBe(false);
-		const denied = operations(connector, { labGrant: () => null }).api;
+		const denied = operations(connector, {
+			labs: { owner: async () => null },
+		}).api;
 		await expect(
 			denied.run(
 				database,
 				actor,
 				input({ action: "destroy", lab: "demo-lab" }),
 			),
-		).rejects.toMatchObject({ code: "FORBIDDEN" });
+		).rejects.toMatchObject({ code: "NOT_FOUND" });
 		expect(calls.some((call) => call.init?.method === "POST")).toBe(false);
 	});
-	test("project groups cannot supply fallbacks or overrides for signed survey fields", async () => {
+	test("the shared group cannot supply fallbacks or overrides for signed survey fields", async () => {
 		for (const changes of [
-			{
-				env: JSON.stringify({
-					...JSON.parse(group.env),
-					DEMO_LAB: "other-lab",
-				}),
-			},
+			{ env: JSON.stringify({ DEMO_LAB: "other-lab" }) },
 			{ json: JSON.stringify({ DEMO_TTL: "4h" }) },
 			{
 				secrets: [
@@ -543,7 +591,7 @@ describe("pinned Semaphore API connector", () => {
 			const { connector, calls } = upstream({
 				"environment/9": { ...group, ...changes },
 			});
-			await expect(connector.run(input())).rejects.toMatchObject({
+			await expect(connector.run(input(), scope)).rejects.toMatchObject({
 				code: "UNAVAILABLE",
 			});
 			expect(calls.some((call) => call.init?.method === "POST")).toBe(false);
@@ -580,17 +628,18 @@ describe("pinned Semaphore API connector", () => {
 	});
 	test("uses scoped native task endpoint and JSON-string survey, never passes secrets", async () => {
 		const { connector, calls } = upstream();
-		expect(await connector.run(input())).toEqual({ id: 20 });
+		expect(await connector.run(input(), scope)).toEqual({ id: 20 });
 		const post = calls.find((call) => call.init?.method === "POST");
 		expect(post?.path).toBe("tasks");
+		const environment = JSON.stringify({ ...survey(input()), ...scope });
 		expect(JSON.parse(String(post?.init?.body))).toEqual({
 			template_id: 4,
-			environment: JSON.stringify(survey(input())),
+			environment,
 			message: taskScopeMessage(
 				config.token,
 				reference.projectId,
 				4,
-				JSON.stringify(survey(input())),
+				environment,
 				"create-cpu",
 			),
 		});
@@ -599,24 +648,16 @@ describe("pinned Semaphore API connector", () => {
 			JSON.stringify(await connector.recent(reference.projectId)),
 		).not.toContain(config.token);
 	});
-	test("wrong variable-group tenant, shadowed target, missing encrypted key and ambiguous copies fail closed", async () => {
+	test("groups that pin a project or key, wrong tenants and ambiguous copies fail closed", async () => {
 		for (const override of [
-			{
-				...group,
-				env: JSON.stringify({
-					DEMO_PROJECT_ID: otherProject,
-					DEMO_PROJECT: "other",
-				}),
-			},
+			{ ...group, env: JSON.stringify({ DEMO_PROJECT_ID: otherProject }) },
 			{ ...group, json: JSON.stringify({ DEMO_PROJECT_ID: otherProject }) },
-			{ ...group, secrets: [] },
-			{
-				...group,
-				secrets: [...group.secrets, { name: "DEMO_PROJECT_ID", type: "var" }],
-			},
+			{ ...group, secrets: [{ name: "DEMO_PROJECT_ID", type: "var" }] },
+			{ ...group, secrets: [{ name: "DEMO_ENROLLMENT_KEY", type: "env" }] },
+			{ ...group, project_id: 8 },
 		]) {
 			const { connector, calls } = upstream({ "environment/9": override });
-			await expect(connector.run(input())).rejects.toMatchObject({
+			await expect(connector.run(input(), scope)).rejects.toMatchObject({
 				code: "UNAVAILABLE",
 			});
 			expect(calls.some((call) => call.init?.method === "POST")).toBe(false);
@@ -624,7 +665,7 @@ describe("pinned Semaphore API connector", () => {
 		const { connector } = upstream({
 			templates: [template, { ...template, id: 5, name: "Trusted name" }],
 		});
-		await expect(connector.run(input())).rejects.toMatchObject({
+		await expect(connector.run(input(), scope)).rejects.toMatchObject({
 			code: "UNAVAILABLE",
 		});
 	});
@@ -636,7 +677,7 @@ describe("pinned Semaphore API connector", () => {
 			{ ...template, working_directory: "other" },
 		]) {
 			const { connector, calls } = upstream({ templates: [altered] });
-			await expect(connector.run(input())).rejects.toMatchObject({
+			await expect(connector.run(input(), scope)).rejects.toMatchObject({
 				code: "UNAVAILABLE",
 			});
 			expect(calls.some((call) => call.init?.method === "POST")).toBe(false);
@@ -645,7 +686,7 @@ describe("pinned Semaphore API connector", () => {
 	test("GPU stays disabled without explicit server opt-in", async () => {
 		const { connector, calls } = upstream();
 		await expect(
-			connector.run(input({ action: "create-gpu" })),
+			connector.run(input({ action: "create-gpu" }), scope),
 		).rejects.toMatchObject({ code: "FORBIDDEN" });
 		expect(calls).toHaveLength(0);
 	});
@@ -671,7 +712,7 @@ describe("pinned Semaphore API connector", () => {
 			},
 		]);
 	});
-	test("load templates use project metadata without requiring an enrollment secret; GPU load does not provision", async () => {
+	test("load tasks carry the project but no enrollment key; GPU load does not provision", async () => {
 		for (const action of [
 			"load-cpu",
 			"load-gpu",
@@ -680,14 +721,8 @@ describe("pinned Semaphore API connector", () => {
 		] as const) {
 			const { connector, calls } = upstream({
 				templates: [{ ...template, playbook: playbooks[action] }],
-				"environment/9": { ...group, secrets: [] },
 			});
-			const { api } = operations(connector, {
-				labGrant: () => ({
-					...reference,
-					fleet: action === "load-gpu" ? "gcp-gpu" : "aws-cpu",
-				}),
-			});
+			const { api } = operations(connector);
 			expect(
 				await api.run(database, actor, input({ action, lab: "demo-load" })),
 			).toEqual({ id: 20 });
@@ -695,6 +730,7 @@ describe("pinned Semaphore API connector", () => {
 			const values = JSON.parse(
 				JSON.parse(String(post?.init?.body)).environment,
 			);
+			expect(values.DEMO_PROJECT_ID).toBe(reference.projectId);
 			expect(values).not.toHaveProperty("DEMO_PRESET");
 			expect(values).not.toHaveProperty("DEMO_ENROLLMENT_KEY");
 			expect(values).not.toHaveProperty("DEMO_LOAD");
@@ -702,7 +738,7 @@ describe("pinned Semaphore API connector", () => {
 				expect(values).not.toHaveProperty("DEMO_FLEET");
 		}
 	});
-	test("load history and output independently recheck the current lab grant", async () => {
+	test("load history and output independently recheck the lab's current project", async () => {
 		const action: WorkflowAction = "load-status";
 		const environment = JSON.stringify({
 			DEMO_LAB: "demo-load",
@@ -722,7 +758,6 @@ describe("pinned Semaphore API connector", () => {
 		const fixture = () =>
 			upstream({
 				templates: [{ ...template, playbook: playbooks[action] }],
-				"environment/9": { ...group, secrets: [] },
 				"tasks/last?count=30": [loadTask],
 				"tasks/20": loadTask,
 				"tasks/20/output": [
@@ -732,11 +767,7 @@ describe("pinned Semaphore API connector", () => {
 			});
 		const denied = fixture();
 		const { api } = operations(denied.connector, {
-			labGrant: () => ({
-				...reference,
-				projectId: otherProject,
-				fleet: "aws-cpu",
-			}),
+			labs: { owner: async () => ({ ...reference, projectId: otherProject }) },
 		});
 		expect(await api.recent(database, actor, reference)).toEqual([]);
 		await expect(
@@ -867,7 +898,7 @@ describe("pinned Semaphore API connector", () => {
 		const { connector } = upstream({
 			tasks: new Response("secret diagnostic", { status: 500 }),
 		});
-		await expect(connector.run(input())).rejects.toThrow(
+		await expect(connector.run(input(), scope)).rejects.toThrow(
 			"Workflow submission outcome is unknown",
 		);
 	});

@@ -85,13 +85,20 @@ class ScopeTests(unittest.TestCase):
             with self.subTest(value=value), self.assertRaises(Exception):
                 scope.selected_lab(value, "create")
 
-    def test_create_form_allows_generated_ids_but_existing_actions_require_them(self):
+    def test_task_survey_requires_project_and_lab_and_keys_only_enrolling_actions(self):
         tasks = yaml.safe_load((ROOT.parent / "semaphore/tasks/bootstrap-template.yml").read_text())
-        expression = tasks[0]["ansible.builtin.set_fact"]["semaphore_surveys"].strip()[2:-2]
+        step = tasks[0]
+        expression = step["ansible.builtin.set_fact"]["semaphore_surveys"].strip()[2:-2]
         evaluate = Environment().compile_expression(expression)
-        for action in ["create", "configure", "move", "destroy"]:
-            survey = evaluate(semaphore_template={"action": action}, semaphore_lab_title="Lab ID")
-            self.assertEqual(survey[0]["required"], action != "create")
+        for action in ["list", "create", "configure", "move", "destroy", "load"]:
+            with self.subTest(action=action):
+                survey = evaluate(semaphore_template={"action": action}, **step["vars"])
+                names = [field["name"] for field in survey]
+                expected = [] if action == "list" else ["DEMO_PROJECT_ID", "DEMO_LAB"]
+                if action in ["create", "configure", "move"]:
+                    expected.append("DEMO_ENROLLMENT_KEY")
+                self.assertEqual(names, expected)
+                self.assertTrue(all(field["required"] for field in survey))
 
     def test_ssm_startup_requires_connection_and_completed_configured_update(self):
         update = {"Name": "AWS-UpdateSSMAgent", "Status": "Success", "ExecutionDate": "now"}

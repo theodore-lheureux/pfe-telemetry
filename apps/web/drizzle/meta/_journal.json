@@ -197,6 +197,13 @@
       "when": 1795103168025,
       "tag": "0027_collector_node_write_tuning",
       "breakpoints": true
+    },
+    {
+      "idx": 28,
+      "version": "7",
+      "when": 1797309277805,
+      "tag": "0028_developer_labs",
+      "breakpoints": true
     }
   ]
 }

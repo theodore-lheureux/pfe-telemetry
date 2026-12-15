@@ -143,7 +143,7 @@ export class Semaphore {
 		}
 	}
 
-	async templates(projectId: string) {
+	async templates() {
 		try {
 			const raw = z.array(z.unknown()).parse(await this.request("templates"));
 			const approved: { template: Template; action: WorkflowAction }[] = [];
@@ -162,7 +162,7 @@ export class Semaphore {
 					!validActionMetadata(action, template.survey_vars)
 				)
 					continue;
-				if (await this.matchesProject(template, projectId, action))
+				if (await this.unboundGroup(template))
 					approved.push({ template, action });
 			}
 			return approved;
@@ -171,12 +171,8 @@ export class Semaphore {
 		}
 	}
 
-	private async matchesProject(
-		template: Template,
-		projectId: string,
-		action: WorkflowAction,
-	) {
-		// Require one unambiguous project group; do not guess precedence across secret groups.
+	// The project comes from each task's survey, so the shared group must not pin one.
+	private async unboundGroup(template: Template) {
 		if (template.environment_ids.length !== 1) return false;
 		const group = groupSchema.parse(
 			await this.request(`environment/${template.environment_ids[0]}`),
@@ -190,27 +186,10 @@ export class Semaphore {
 		return (
 			group.id === template.environment_ids[0] &&
 			group.project_id === this.config.projectId &&
-			env.DEMO_PROJECT_ID === projectId &&
-			typeof env.DEMO_PROJECT === "string" &&
-			/^[a-z][a-z0-9-]{0,23}$/.test(env.DEMO_PROJECT) &&
-			!("DEMO_PROJECT_ID" in vars) &&
-			!("DEMO_PROJECT" in vars) &&
-			!("DEMO_ENROLLMENT_KEY" in env) &&
-			!("DEMO_ENROLLMENT_KEY" in vars) &&
 			!surveyNames.some(
 				(name) => Object.hasOwn(env, name) || Object.hasOwn(vars, name),
 			) &&
-			(isLoadAction(action) ||
-				group.secrets.some(
-					(secret) =>
-						secret.type === "env" && secret.name === "DEMO_ENROLLMENT_KEY",
-				)) &&
-			!group.secrets.some(
-				(secret) =>
-					secret.name === "DEMO_PROJECT_ID" ||
-					secret.name === "DEMO_PROJECT" ||
-					surveyNames.includes(secret.name),
-			)
+			!group.secrets.some((secret) => surveyNames.includes(secret.name))
 		);
 	}
 
@@ -218,7 +197,7 @@ export class Semaphore {
 		projectId: string,
 		guard?: TaskLabGuard,
 	): Promise<TaskSummary[]> {
-		const approved = await this.templates(projectId);
+		const approved = await this.templates();
 		const tasks = z
 			.array(taskSchema)
 			.safeParse(await this.request("tasks/last?count=30"));
@@ -314,15 +293,15 @@ export class Semaphore {
 		);
 	}
 
-	async run(input: WorkflowInput) {
+	async run(input: WorkflowInput, scope: Record<string, string>) {
 		if (input.action === "create-gpu" && !this.config.gpuEnabled)
 			throw new OperationError("FORBIDDEN", "GPU creation is disabled");
-		const matches = (await this.templates(input.projectId)).filter(
+		const matches = (await this.templates()).filter(
 			({ action }) => action === input.action,
 		);
 		// Duplicate copies are ambiguous, never select by display name or fall back.
 		if (matches.length !== 1) return unavailable();
-		const environment = JSON.stringify(survey(input));
+		const environment = JSON.stringify({ ...survey(input), ...scope });
 		const task = taskSchema.safeParse(
 			await this.request("tasks", {
 				template_id: matches[0].template.id,
@@ -347,7 +326,7 @@ export class Semaphore {
 
 	async output(projectId: string, taskId: number, guard?: TaskLabGuard) {
 		const task = taskSchema.safeParse(await this.request(`tasks/${taskId}`));
-		const approved = await this.templates(projectId);
+		const approved = await this.templates();
 		const match = task.success
 			? approved.find(({ template }) => template.id === task.data.template_id)
 			: undefined;

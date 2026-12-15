@@ -20,9 +20,9 @@ Markets are fixed: AWS CPU is on-demand and GCP GPU is Spot. There is no market 
 Leave the lab ID blank on Create to generate a unique `demo-*` ID, shown in task
 output, or supply a new lowercase ID of at most 24 letters, digits or hyphens,
 starting with a letter. Existing-lab operations require that lab's ID.
-Creation requires a project UUID, label and enrollment key from a native
-encrypted Semaphore variable group. The [browser procedure](../semaphore/README.md#create-collectors)
-keeps keys out of surveys, Terraform variables, state and user data.
+Creation requires a project UUID and enrollment key, which the
+[developer toolbar](../../docs/developer-toolbar.md#projects-and-labs) supplies per
+task. Keys stay out of Terraform variables, state and user data.
 
 For local execution, use the same worker image with explicit private mounts.
 The thin recipes call these playbooks:
@@ -38,8 +38,9 @@ just demo destroy
 
 Inputs are `DEMO_LAB`, `DEMO_COUNT`, `DEMO_TTL`, `DEMO_PRESET`, and explicit
 `DEMO_COST=on-demand` for CPU or `DEMO_COST=spot-only` for GPU. Existing-lab actions also select `DEMO_FLEET=aws-cpu` or
-`gcp-gpu`. Configuration/movement use `DEMO_PROJECT`, `DEMO_PROJECT_ID` and native
-secret-env `DEMO_ENROLLMENT_KEY`; destruction requires `DEMO_CONFIRM=delete`.
+`gcp-gpu`. Every action except List uses `DEMO_PROJECT_ID`; creation, configuration
+and movement also use `DEMO_ENROLLMENT_KEY`. Destruction requires
+`DEMO_CONFIRM=delete`.
 Do not place secrets in a shell command or CLI argument.
 
 CPU defaults to two VMs with an administrator fleet budget of three. The
@@ -112,7 +113,7 @@ lab explicitly; do not reapply it or reset shared state.
 ## Synthetic loads
 
 Create and Configure install/enroll collectors but do not start synthetic work.
-Run loads explicitly on an existing lab with the same project variable group:
+Run loads explicitly on an existing lab from the project that owns it:
 
 1. Use **Start distributed CPU load** on a lab with at least two CPU nodes, or
    **Start GPU load** on the single GPU node.

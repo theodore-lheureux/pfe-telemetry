@@ -141,7 +141,7 @@
 - name: Record the enrolled project
   ansible.builtin.copy:
     dest: "{{ recount_lab_directory }}/{{ inventory_hostname }}.json"
-    content: "{{ {'phase': 'ready', 'project_id': recount_expected_project_id, 'project': lookup('env', 'DEMO_PROJECT')} | to_nice_json }}"
+    content: "{{ {'phase': 'ready', 'project_id': recount_expected_project_id} | to_nice_json }}"
     mode: "0600"
   delegate_to: localhost
   become: false

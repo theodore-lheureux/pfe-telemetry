@@ -1,16 +1,20 @@
-import type { getDatabase } from "../db/client.server";
 import { OperationError } from "../lib/operation-error";
 import { type Actor, requireProject } from "../organizations/access.server";
 import type { ProjectReference } from "../organizations/contracts";
+import { isDeveloper, semaphoreConfiguration } from "./config.server";
+import { type WorkflowInput, workflowFleet } from "./contracts";
 import {
-	configuredLabGrant,
-	isDeveloper,
-	semaphoreConfiguration,
-} from "./config.server";
-import { isLoadAction, type WorkflowInput, workflowFleet } from "./contracts";
+	claimLab,
+	type Database,
+	type Fleet,
+	generatedLab,
+	labOwner,
+	transferLab,
+	workflowEnrollmentKey,
+} from "./labs.server";
 import { Semaphore } from "./semaphore.server";
+import { enrollsCollectors } from "./template-metadata.server";
 
-type Database = Parameters<typeof requireProject>[0];
 export type DeveloperDependencies = {
 	allowed: (id: string) => boolean;
 	authorize: (
@@ -20,17 +24,40 @@ export type DeveloperDependencies = {
 		action: "read" | "admin",
 	) => Promise<unknown>;
 	connector: () => Semaphore | null;
-	labGrant: typeof configuredLabGrant;
+	labs: {
+		generate: typeof generatedLab;
+		owner: typeof labOwner;
+		claim: typeof claimLab;
+		transfer: typeof transferLab;
+		key: typeof workflowEnrollmentKey;
+	};
 };
 const defaults: DeveloperDependencies = {
 	allowed: isDeveloper,
 	authorize: requireProject,
-	labGrant: configuredLabGrant,
 	connector: () => {
 		const config = semaphoreConfiguration();
 		return config ? new Semaphore(config) : null;
 	},
+	labs: {
+		generate: generatedLab,
+		owner: labOwner,
+		claim: claimLab,
+		transfer: transferLab,
+		key: workflowEnrollmentKey,
+	},
 };
+
+const createFleets: Partial<Record<WorkflowInput["action"], Fleet>> = {
+	"create-cpu": "aws-cpu",
+	"create-gpu": "gcp-gpu",
+};
+function labFleet(input: WorkflowInput): Fleet {
+	return createFleets[input.action] ?? workflowFleet(input.action, input.fleet);
+}
+function sameProject(a: ProjectReference, b: ProjectReference) {
+	return a.projectId === b.projectId && a.organizationId === b.organizationId;
+}
 
 export function developerOperations(deps: DeveloperDependencies = defaults) {
 	async function authorizeLab(
@@ -38,18 +65,13 @@ export function developerOperations(deps: DeveloperDependencies = defaults) {
 		actor: Actor,
 		reference: ProjectReference,
 		lab: string,
-		fleet: "aws-cpu" | "gcp-gpu",
+		fleet: Fleet,
 		permission: "read" | "admin",
 	) {
-		const grant = deps.labGrant(lab);
-		if (
-			!grant ||
-			grant.fleet !== fleet ||
-			grant.projectId !== reference.projectId ||
-			grant.organizationId !== reference.organizationId
-		)
+		const owner = await deps.labs.owner(database, lab, fleet);
+		if (!owner || !sameProject(owner, reference))
 			throw new OperationError("NOT_FOUND", "Lab not found");
-		await deps.authorize(database, actor, grant, permission);
+		await deps.authorize(database, actor, owner, permission);
 	}
 	async function authorize(
 		database: Database,
@@ -70,7 +92,7 @@ export function developerOperations(deps: DeveloperDependencies = defaults) {
 	}
 	return {
 		async capability(
-			database: ReturnType<typeof getDatabase>,
+			database: Database,
 			actor: Actor,
 			reference: ProjectReference,
 		) {
@@ -102,36 +124,33 @@ export function developerOperations(deps: DeveloperDependencies = defaults) {
 					authorizeLab(database, actor, reference, lab, fleet, "read"),
 			);
 		},
-		async run(database: Database, actor: Actor, input: WorkflowInput) {
-			const connector = await authorize(database, actor, input, "admin");
-			if (isLoadAction(input.action))
-				await authorizeLab(
-					database,
-					actor,
-					input,
-					input.lab,
-					workflowFleet(input.action, input.fleet),
-					"admin",
-				);
-			if (["configure", "move", "destroy"].includes(input.action)) {
-				const source = deps.labGrant(input.lab);
-				if (!source || source.fleet !== input.fleet)
-					throw new OperationError(
-						"FORBIDDEN",
-						"Existing lab authorization is not configured",
-					);
-				await deps.authorize(database, actor, source, "admin");
-				if (
-					input.action !== "move" &&
-					(source.projectId !== input.projectId ||
-						source.organizationId !== input.organizationId)
-				)
-					throw new OperationError(
-						"FORBIDDEN",
-						"Lab belongs to another project",
-					);
-			}
-			return connector.run(input);
+		async run(database: Database, actor: Actor, value: WorkflowInput) {
+			const connector = await authorize(database, actor, value, "admin");
+			if (value.action === "list") return connector.run(value, {});
+			const input = { ...value, lab: value.lab || deps.labs.generate() };
+			const fleet = labFleet(input);
+			const project = {
+				organizationId: input.organizationId,
+				projectId: input.projectId,
+			};
+			if (input.action.startsWith("create"))
+				await deps.labs.claim(database, project, input.lab, fleet);
+			else if (input.action === "move") {
+				// Moving needs admin on both the lab's project and the destination.
+				const owner = await deps.labs.owner(database, input.lab, fleet);
+				if (!owner) throw new OperationError("NOT_FOUND", "Lab not found");
+				await deps.authorize(database, actor, owner, "admin");
+			} else
+				await authorizeLab(database, actor, input, input.lab, fleet, "admin");
+			const scope: Record<string, string> = {
+				DEMO_PROJECT_ID: input.projectId,
+			};
+			if (enrollsCollectors(input.action))
+				scope.DEMO_ENROLLMENT_KEY = await deps.labs.key(database, actor, input);
+			const task = await connector.run(input, scope);
+			if (input.action === "move")
+				await deps.labs.transfer(database, input.lab, fleet, project);
+			return task;
 		},
 		async output(
 			database: Database,

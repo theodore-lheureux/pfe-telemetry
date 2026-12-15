@@ -6,5 +6,6 @@ export * from "./collectors-schema";
 export * from "./create-receipts-schema";
 export * from "./dashboards-schema";
 export * from "./definitions-schema";
+export * from "./developer-schema";
 export * from "./insights-schema";
 export * from "./projects-schema";

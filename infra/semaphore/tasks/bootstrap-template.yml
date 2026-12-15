@@ -1,8 +1,23 @@
-- name: Select lab inputs
+# Recount supplies the project and a short-lived enrollment key with each task.
+- name: Select project and lab inputs
   ansible.builtin.set_fact:
-    semaphore_surveys: "{{ [] if semaphore_template.action == 'list' else [{'name': 'DEMO_LAB', 'title': semaphore_lab_title, 'required': semaphore_template.action != 'create', 'target': 'env'}] }}"
+    semaphore_surveys: "{{ [] if semaphore_template.action == 'list' else [project, lab] + ([key] if semaphore_template.action in ['create', 'configure', 'move'] else []) }}"
   vars:
-    semaphore_lab_title: "{{ 'Lab ID (leave blank to generate)' if semaphore_template.action == 'create' else 'Lab ID' }}"
+    project:
+      {
+        name: DEMO_PROJECT_ID,
+        title: Recount project ID,
+        required: true,
+        target: env,
+      }
+    lab: { name: DEMO_LAB, title: Lab ID, required: true, target: env }
+    key:
+      {
+        name: DEMO_ENROLLMENT_KEY,
+        title: Recount enrollment key,
+        required: true,
+        target: env,
+      }
 
 - name: Select the existing fleet type
   when: semaphore_template.action in ['configure', 'move', 'destroy', 'load-status', 'stop-load']
@@ -162,4 +177,4 @@
           hide_dry_run: true
           hide_diff: true
         survey_vars: "{{ semaphore_surveys }}"
-        description: "{{ workload_descriptions.get(semaphore_template.action, 'Temporary collectors: AWS CPU on-demand, GCP GPU Spot; maximum requested TTL 4 hours. Create configures collectors without synthetic loads. Select a project variable group for creation, configuration or movement. Create projects and enrollment keys at https://app.recount.cloud/.') }}"
+        description: "{{ workload_descriptions.get(semaphore_template.action, 'Temporary collectors: AWS CPU on-demand, GCP GPU Spot; maximum requested TTL 4 hours. Create configures collectors without synthetic loads. Recount's developer panel supplies the project, lab ID and a short-lived enrollment key.') }}"
