@@ -67,6 +67,7 @@ export function WorkflowForm({
 				const payload = {
 					...reference,
 					...fields,
+					lab: fields.lab.trim().toLowerCase(),
 					workload: undefined as string | undefined,
 					fleet: fields.fleet as string | undefined,
 					count: value.action === "create-gpu" ? "1" : value.count,
@@ -186,6 +187,7 @@ export function WorkflowForm({
 											maxLength={24}
 											pattern="[a-z][a-z0-9-]{0,23}"
 											className="font-mono text-xs"
+											description={m.developer_lab_format()}
 											placeholder={
 												action.startsWith("create")
 													? m.developer_generated()

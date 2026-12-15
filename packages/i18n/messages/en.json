@@ -58,6 +58,7 @@
   "developer_list": "List collectors",
   "developer_destroy": "Destroy lab",
   "developer_lab": "Lab ID",
+  "developer_lab_format": "Lowercase letters, digits and hyphens, starting with a letter.",
   "developer_fleet": "Fleet",
   "developer_count": "Collectors",
   "developer_ttl": "Automatic deletion",

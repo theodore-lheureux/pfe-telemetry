@@ -58,6 +58,7 @@
   "developer_list": "Lister les collecteurs",
   "developer_destroy": "Détruire le lab",
   "developer_lab": "Identifiant du lab",
+  "developer_lab_format": "Lettres minuscules, chiffres et traits d’union, en commençant par une lettre.",
   "developer_fleet": "Flotte",
   "developer_count": "Collecteurs",
   "developer_ttl": "Suppression automatique",
